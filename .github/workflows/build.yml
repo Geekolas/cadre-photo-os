@@ -33,10 +33,15 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y parted xz-utils e2fsprogs dosfstools
-          if [ "$(uname -m)" != "aarch64" ]; then
-            sudo apt-get install -y qemu-user-static binfmt-support
-            ls /proc/sys/fs/binfmt_misc/ | grep -i aarch64
-          fi
+      # runner x86 : émulation arm64 (qemu statique, drapeau F : fonctionne dans le chroot)
+      - name: Émulation arm64
+        if: runner.arch != 'ARM64'
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+      - name: Vérification binfmt
+        if: runner.arch != 'ARM64'
+        run: cat /proc/sys/fs/binfmt_misc/qemu-aarch64
       - name: Version
         id: v
         run: |
