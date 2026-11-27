@@ -1,0 +1,580 @@
+#!/usr/bin/env python3
+"""Interface web locale du cadre photo (Flask)."""
+import datetime
+import functools
+import json
+import os
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import cadre_common as cc  # noqa: E402
+
+from flask import (Flask, abort, flash, jsonify, redirect, render_template,  # noqa: E402
+                   request, send_from_directory, session, url_for)
+from PIL import Image, ImageOps  # noqa: E402
+from werkzeug.security import check_password_hash, generate_password_hash  # noqa: E402
+
+try:
+    import pillow_heif  # type: ignore
+    pillow_heif.register_heif_opener()
+    HAVE_HEIF = True
+except Exception:
+    HAVE_HEIF = False
+
+try:
+    RESAMPLE = Image.Resampling.LANCZOS
+except AttributeError:
+    RESAMPLE = Image.LANCZOS
+
+AUTH_FILE = os.path.join(cc.CONFIG_DIR, "auth.json")
+SECRET_FILE = os.path.join(cc.CONFIG_DIR, "secret.key")
+INCOMING = os.path.join(cc.DATA_DIR, ".incoming")
+ON_DEVICE = os.environ.get("CADRE_ON_DEVICE", "0") == "1"
+
+cc.ensure_dirs()
+os.makedirs(INCOMING, exist_ok=True)
+
+app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 80 * 1024 * 1024  # 80 Mo par photo
+
+
+def _secret():
+    try:
+        return open(SECRET_FILE, "rb").read()
+    except OSError:
+        k = secrets.token_bytes(32)
+        cc.atomic_write(SECRET_FILE, k)
+        return k
+
+
+app.secret_key = _secret()
+app.permanent_session_lifetime = datetime.timedelta(days=90)
+
+
+# --------------------------------------------------------------------------
+# Authentification
+# --------------------------------------------------------------------------
+def has_password():
+    return bool((cc.read_json(AUTH_FILE, {}) or {}).get("admin"))
+
+
+def login_required(f):
+    @functools.wraps(f)
+    def wrapper(*a, **kw):
+        if not has_password():
+            if request.path.startswith("/api/"):
+                return jsonify(error="configuration initiale requise"), 401
+            return redirect(url_for("setup"))
+        if not session.get("ok"):
+            if request.path.startswith("/api/"):
+                return jsonify(error="non connecté"), 401
+            return redirect(url_for("login", next=request.path))
+        return f(*a, **kw)
+    return wrapper
+
+
+@app.before_request
+def captive_portal():
+    # en mode point d'accès, toute adresse inconnue renvoie vers le cadre :
+    # le téléphone affiche alors automatiquement la page de configuration
+    if os.path.exists(cc.AP_FILE):
+        host = (request.host or "").split(":")[0].lower()
+        if host not in ("10.42.0.1", socket.gethostname().lower() + ".local", "localhost"):
+            return redirect("http://10.42.0.1/", code=302)
+    return None
+
+
+@app.before_request
+def csrf_check():
+    # protection simple : les requêtes POST doivent venir de nos propres pages
+    if request.method == "POST":
+        tok = request.headers.get("X-Csrf") or request.form.get("csrf")
+        if request.endpoint in ("login", "setup"):
+            return None
+        if not tok or tok != session.get("csrf"):
+            abort(403)
+
+
+@app.context_processor
+def inject():
+    if "csrf" not in session:
+        session["csrf"] = secrets.token_hex(16)
+    return {"csrf": session["csrf"], "hostname": socket.gethostname(),
+            "ap_mode": os.path.exists(cc.AP_FILE)}
+
+
+@app.route("/premier-demarrage", methods=["GET", "POST"])
+def setup():
+    if has_password():
+        return redirect(url_for("index"))
+    err = None
+    if request.method == "POST":
+        p1, p2 = request.form.get("p1", ""), request.form.get("p2", "")
+        if len(p1) < 6:
+            err = "Le mot de passe doit faire au moins 6 caractères."
+        elif p1 != p2:
+            err = "Les deux mots de passe ne correspondent pas."
+        else:
+            cc.write_json(AUTH_FILE, {"admin": generate_password_hash(p1)})
+            session.permanent = True
+            session["ok"] = True
+            return redirect(url_for("systeme") if os.path.exists(cc.AP_FILE) else url_for("index"))
+    return render_template("setup.html", err=err)
+
+
+@app.route("/connexion", methods=["GET", "POST"])
+def login():
+    if not has_password():
+        return redirect(url_for("setup"))
+    err = None
+    if request.method == "POST":
+        h = (cc.read_json(AUTH_FILE, {}) or {}).get("admin", "")
+        if check_password_hash(h, request.form.get("p", "")):
+            session.permanent = True
+            session["ok"] = True
+            nxt = request.args.get("next") or "/"
+            return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else "/")
+        time.sleep(1)
+        err = "Mot de passe incorrect."
+    return render_template("login.html", err=err)
+
+
+@app.route("/deconnexion")
+def logout():
+    session.clear()
+    return redirect(url_for("login"))
+
+
+# --------------------------------------------------------------------------
+# Pages
+# --------------------------------------------------------------------------
+@app.route("/")
+@login_required
+def index():
+    albums = cc.list_albums()
+    album = request.args.get("album") or (albums[0] if albums else cc.DEFAULT_ALBUM)
+    if album not in albums:
+        album = albums[0] if albums else cc.DEFAULT_ALBUM
+    photos = cc.list_photos(album)[::-1]  # plus récentes d'abord
+    s = cc.load_settings()
+    counts = {a: len(cc.list_photos(a)) for a in albums}
+    return render_template("index.html", albums=albums, album=album, photos=photos,
+                           counts=counts, diffuses=s.get("albums") or [],
+                           heic=True)
+
+
+@app.route("/reglages", methods=["GET", "POST"])
+@login_required
+def reglages():
+    s = cc.load_settings()
+    if request.method == "POST":
+        f = request.form
+        try:
+            unit = int(f.get("interval_unit", "1"))
+            s["interval"] = max(5, min(86400, int(float(f.get("interval", "15")) * unit)))
+        except ValueError:
+            pass
+        s["order"] = f.get("order") if f.get("order") in ("random", "date", "name") else "random"
+        s["transition"] = "fade" if f.get("transition") == "fade" else "none"
+        s["fit"] = "cover" if f.get("fit") == "cover" else "contain"
+        s["blur_background"] = bool(f.get("blur_background"))
+        try:
+            r = int(f.get("rotation", "0"))
+            s["rotation"] = r if r in (0, 90, 180, 270) else 0
+        except ValueError:
+            s["rotation"] = 0
+        s["albums"] = [a for a in f.getlist("albums") if a in cc.list_albums()]
+        s["show_clock"] = bool(f.get("show_clock"))
+        s["show_caption"] = bool(f.get("show_caption"))
+        s["event_mode"] = bool(f.get("event_mode"))
+        s["schedule_enabled"] = bool(f.get("schedule_enabled"))
+        for k in ("schedule_on", "schedule_off"):
+            v = f.get(k, "")
+            if len(v) == 5 and v[2] == ":":
+                s[k] = v
+        cc.save_settings(s)
+        flash("Réglages enregistrés : le cadre les applique tout de suite.")
+        return redirect(url_for("reglages"))
+    return render_template("reglages.html", s=s, albums=cc.list_albums())
+
+
+def _wifi_list():
+    if os.path.exists(cc.AP_FILE) or not ON_DEVICE:
+        nets = cc.read_json(cc.WIFI_SCAN_FILE, []) or []
+    else:
+        nets = []
+        try:
+            out = subprocess.run(["nmcli", "-t", "-f", "SSID,SIGNAL,SECURITY", "dev", "wifi", "list",
+                                  "--rescan", "auto"], capture_output=True, text=True, timeout=20).stdout
+            for line in out.splitlines():
+                parts = line.replace("\\:", "\x00").split(":")
+                if len(parts) >= 3 and parts[0]:
+                    nets.append({"ssid": parts[0].replace("\x00", ":"),
+                                 "signal": int(parts[1] or 0), "security": parts[2]})
+        except Exception:
+            pass
+    best = {}
+    for n in nets:
+        if n["ssid"] not in best or n["signal"] > best[n["ssid"]]["signal"]:
+            best[n["ssid"]] = n
+    return sorted(best.values(), key=lambda n: -n["signal"])
+
+
+def _current_wifi():
+    if not ON_DEVICE:
+        return None
+    try:
+        out = subprocess.run(["nmcli", "-t", "-f", "ACTIVE,SSID", "dev", "wifi"],
+                             capture_output=True, text=True, timeout=10).stdout
+        for line in out.splitlines():
+            if line.startswith("yes:"):
+                return line[4:]
+    except Exception:
+        pass
+    return None
+
+
+@app.route("/systeme")
+@login_required
+def systeme():
+    du = shutil.disk_usage(cc.DATA_DIR)
+    n = sum(len(cc.list_photos(a)) for a in cc.list_albums())
+    try:
+        tz = open("/etc/timezone").read().strip()
+    except OSError:
+        tz = "Europe/Paris"
+    try:
+        ips = subprocess.run(["hostname", "-I"], capture_output=True, text=True, timeout=3).stdout.split()
+    except Exception:
+        ips = []
+    errors = cc.read_json(os.path.join(cc.RUN_DIR, "errors.json"), {}) or {}
+    return render_template("systeme.html", free=du.free, total=du.total, n=n, tz=tz,
+                           ips=[i for i in ips if ":" not in i], wifi=_current_wifi(),
+                           nets=_wifi_list(), screen=cc.read_json(cc.SCREEN_FILE, {}) or {},
+                           errors=errors)
+
+
+# --------------------------------------------------------------------------
+# Photos
+# --------------------------------------------------------------------------
+def _album_or_404(album):
+    album = cc.safe_name(album)
+    if not album or album not in cc.list_albums():
+        abort(404)
+    return album
+
+
+@app.route("/photo/<album>/<name>")
+@login_required
+def photo(album, name):
+    return send_from_directory(os.path.join(cc.PHOTOS_DIR, _album_or_404(album)), cc.safe_name(name, 200))
+
+
+@app.route("/vignette/<album>/<name>")
+@login_required
+def thumb(album, name):
+    album = _album_or_404(album)
+    name = cc.safe_name(name, 200)
+    tdir = os.path.join(cc.THUMBS_DIR, album)
+    if not os.path.exists(os.path.join(tdir, name)):
+        src = os.path.join(cc.PHOTOS_DIR, album, name)
+        if not os.path.exists(src):
+            abort(404)
+        make_thumb(src, os.path.join(tdir, name))
+    resp = send_from_directory(tdir, name)
+    resp.headers["Cache-Control"] = "max-age=86400"
+    return resp
+
+
+def make_thumb(src, dst):
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    im = Image.open(src)
+    im.draft("RGB", (400, 400))
+    im = im.convert("RGB")
+    im.thumbnail((360, 360))
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(dst), prefix=".tmp-", suffix=".jpg")
+    os.close(fd)
+    im.save(tmp, "JPEG", quality=80)
+    os.replace(tmp, dst)
+
+
+def _exif_date(im):
+    try:
+        ex = im.getexif()
+        v = ex.get_ifd(0x8769).get(36867) or ex.get(306)
+        if v:
+            return datetime.datetime.strptime(str(v).strip()[:19], "%Y:%m:%d %H:%M:%S")
+    except Exception:
+        pass
+    return None
+
+
+def _is_heic(path, filename):
+    if filename.lower().endswith((".heic", ".heif")):
+        return True
+    try:
+        with open(path, "rb") as f:
+            head = f.read(16)
+        return head[4:8] == b"ftyp" and head[8:12] in (b"heic", b"heix", b"mif1", b"msf1", b"heim", b"hevc")
+    except OSError:
+        return False
+
+
+def process_upload(fs, album):
+    """Enregistre une photo : orientation EXIF appliquée, redimensionnée pour l'écran,
+    métadonnées (GPS compris) supprimées, nom préfixé par la date de prise de vue."""
+    orig = fs.filename or "photo"
+    fd, tmp = tempfile.mkstemp(dir=INCOMING)
+    os.close(fd)
+    conv = None
+    try:
+        fs.save(tmp)
+        src = tmp
+        if _is_heic(tmp, orig) and not HAVE_HEIF:
+            conv = tmp + ".jpg"
+            r = subprocess.run(["heif-convert", "-q", "92", tmp, conv], capture_output=True, timeout=120)
+            if r.returncode != 0 or not os.path.exists(conv):
+                # heif-convert peut produire conv-1.jpg pour les images multiples
+                alt = tmp + "-1.jpg"
+                if os.path.exists(alt):
+                    conv = alt
+                else:
+                    raise ValueError("format HEIC non décodable")
+            src = conv
+        im = Image.open(src)
+        date = _exif_date(im)
+        if date is None and conv:  # la date EXIF du HEIC est perdue par heif-convert
+            date = None
+        im = ImageOps.exif_transpose(im)
+        if im.mode != "RGB":
+            im = im.convert("RGBA") if "A" in im.mode or im.mode == "P" else im
+            if im.mode == "RGBA":
+                bg = Image.new("RGB", im.size, (0, 0, 0))
+                bg.paste(im, mask=im.split()[3])
+                im = bg
+            else:
+                im = im.convert("RGB")
+        scr = cc.read_json(cc.SCREEN_FILE, {}) or {}
+        longest = max(int(scr.get("width", 1920)), int(scr.get("height", 1080)))
+        # le petit côté de la photo ne dépasse pas le grand côté de l'écran : assez pour
+        # remplir l'écran dans toutes les orientations, sans gaspiller la carte SD
+        r = longest / min(im.size)
+        if r < 1:
+            im = im.resize((max(1, round(im.width * r)), max(1, round(im.height * r))), RESAMPLE)
+        date = date or datetime.datetime.now()
+        stem = cc.safe_name(os.path.splitext(os.path.basename(orig))[0], 60) or "photo"
+        base = "%s_%s" % (date.strftime("%Y%m%d-%H%M%S"), stem)
+        adir = os.path.join(cc.PHOTOS_DIR, album)
+        name = base + ".jpg"
+        i = 1
+        while os.path.exists(os.path.join(adir, name)):
+            i += 1
+            name = "%s-%d.jpg" % (base, i)
+        out = os.path.join(adir, "." + name + ".part")
+        im.save(out, "JPEG", quality=90, optimize=True)
+        with open(out, "rb") as f:
+            os.fsync(f.fileno())
+        os.replace(out, os.path.join(adir, name))  # visible par l'afficheur seulement une fois complète
+        try:
+            make_thumb(os.path.join(adir, name), os.path.join(cc.THUMBS_DIR, album, name))
+        except Exception:
+            pass
+        return name
+    finally:
+        for p in (tmp, conv, (tmp + "-1.jpg")):
+            if p and os.path.exists(p):
+                os.unlink(p)
+
+
+@app.route("/api/upload", methods=["POST"])
+@login_required
+def api_upload():
+    album = cc.safe_name(request.form.get("album", "")) or cc.DEFAULT_ALBUM
+    os.makedirs(os.path.join(cc.PHOTOS_DIR, album), exist_ok=True)
+    ok, errors = [], []
+    for fs in request.files.getlist("photos"):
+        try:
+            ok.append(process_upload(fs, album))
+        except Exception as e:
+            errors.append({"file": fs.filename, "error": str(e)[:200]})
+    _poke()
+    return jsonify(ok=ok, errors=errors), (200 if ok or not errors else 400)
+
+
+@app.route("/api/photos", methods=["POST"])
+@login_required
+def api_photos():
+    """Actions groupées : supprimer / déplacer / masquer."""
+    d = request.get_json(force=True, silent=True) or {}
+    album = _album_or_404(d.get("album", ""))
+    names = [cc.safe_name(n, 200) for n in d.get("names", [])]
+    action = d.get("action")
+    target = cc.safe_name(d.get("target", ""))
+    done = 0
+    for n in names:
+        src = os.path.join(cc.PHOTOS_DIR, album, n)
+        if not os.path.isfile(src):
+            continue
+        th = os.path.join(cc.THUMBS_DIR, album, n)
+        if action == "delete":
+            os.unlink(src)
+        elif action == "hide":
+            os.makedirs(os.path.join(cc.HIDDEN_DIR, album), exist_ok=True)
+            os.replace(src, os.path.join(cc.HIDDEN_DIR, album, n))
+        elif action == "move" and target and target != album:
+            os.makedirs(os.path.join(cc.PHOTOS_DIR, target), exist_ok=True)
+            os.replace(src, os.path.join(cc.PHOTOS_DIR, target, n))
+            if os.path.exists(th):
+                os.makedirs(os.path.join(cc.THUMBS_DIR, target), exist_ok=True)
+                os.replace(th, os.path.join(cc.THUMBS_DIR, target, n))
+        else:
+            continue
+        if os.path.exists(th):
+            os.unlink(th)
+        done += 1
+    _poke()
+    return jsonify(done=done)
+
+
+@app.route("/api/albums", methods=["POST"])
+@login_required
+def api_albums():
+    d = request.get_json(force=True, silent=True) or {}
+    action = d.get("action")
+    name = cc.safe_name(d.get("name", ""))
+    if not name:
+        return jsonify(error="nom invalide"), 400
+    p = os.path.join(cc.PHOTOS_DIR, name)
+    if action == "create":
+        os.makedirs(p, exist_ok=True)
+    elif action == "rename":
+        new = cc.safe_name(d.get("new", ""))
+        if not new or os.path.exists(os.path.join(cc.PHOTOS_DIR, new)) or not os.path.isdir(p):
+            return jsonify(error="renommage impossible"), 400
+        os.rename(p, os.path.join(cc.PHOTOS_DIR, new))
+        tp = os.path.join(cc.THUMBS_DIR, name)
+        if os.path.isdir(tp):
+            os.rename(tp, os.path.join(cc.THUMBS_DIR, new))
+        s = cc.load_settings()
+        if name in (s.get("albums") or []):
+            s["albums"] = [new if a == name else a for a in s["albums"]]
+            cc.save_settings(s)
+        name = new
+    elif action == "delete":
+        if os.path.isdir(p):
+            shutil.rmtree(p)
+            shutil.rmtree(os.path.join(cc.THUMBS_DIR, name), ignore_errors=True)
+        if not cc.list_albums():
+            os.makedirs(os.path.join(cc.PHOTOS_DIR, cc.DEFAULT_ALBUM), exist_ok=True)
+    else:
+        return jsonify(error="action inconnue"), 400
+    _poke()
+    return jsonify(ok=True, album=name)
+
+
+# --------------------------------------------------------------------------
+# Pilotage du diaporama
+# --------------------------------------------------------------------------
+def _poke(cmd="reload"):
+    try:
+        cc.atomic_write(cc.CMD_FILE, cmd)
+    except OSError:
+        pass
+
+
+@app.route("/api/now")
+@login_required
+def api_now():
+    return jsonify(cc.read_json(cc.CURRENT_FILE, {}) or {})
+
+
+@app.route("/api/control", methods=["POST"])
+@login_required
+def api_control():
+    d = request.get_json(force=True, silent=True) or {}
+    cmd = d.get("cmd")
+    if cmd == "hide":
+        cur = cc.read_json(cc.CURRENT_FILE, {}) or {}
+        if cur.get("album") and cur.get("photo"):
+            src = os.path.join(cc.PHOTOS_DIR, cur["album"], cur["photo"])
+            if os.path.isfile(src):
+                os.makedirs(os.path.join(cc.HIDDEN_DIR, cur["album"]), exist_ok=True)
+                os.replace(src, os.path.join(cc.HIDDEN_DIR, cur["album"], cur["photo"]))
+        cmd = "reload"
+    if cmd not in ("next", "prev", "pause", "resume", "toggle", "reload"):
+        return jsonify(error="commande inconnue"), 400
+    _poke(cmd)
+    return jsonify(ok=True)
+
+
+# --------------------------------------------------------------------------
+# Système
+# --------------------------------------------------------------------------
+def _run_detached(args):
+    subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     start_new_session=True)
+
+
+@app.route("/api/system", methods=["POST"])
+@login_required
+def api_system():
+    d = request.get_json(force=True, silent=True) or {}
+    action = d.get("action")
+    if not ON_DEVICE:
+        return jsonify(ok=True, simulated=True)
+    if action == "wifi":
+        ssid = (d.get("ssid") or "").strip()
+        if not ssid:
+            return jsonify(error="nom de réseau manquant"), 400
+        # lancé en arrière-plan : en mode point d'accès, le téléphone va être déconnecté
+        _run_detached(["/usr/local/sbin/cadre-wifi", "connect", ssid, d.get("password") or ""])
+        return jsonify(ok=True)
+    if action == "hostname":
+        name = "".join(c for c in (d.get("name") or "").lower() if c.isalnum() or c == "-").strip("-")[:30]
+        if not name:
+            return jsonify(error="nom invalide"), 400
+        cc.atomic_write(os.path.join(cc.CONFIG_DIR, "hostname"), name + "\n")
+        _run_detached(["/usr/local/sbin/cadre-boot", "hostname"])
+        return jsonify(ok=True, name=name)
+    if action == "timezone":
+        tz = d.get("tz", "")
+        if not os.path.exists(os.path.join("/usr/share/zoneinfo", tz)) or ".." in tz:
+            return jsonify(error="fuseau inconnu"), 400
+        cc.atomic_write(os.path.join(cc.CONFIG_DIR, "timezone"), tz + "\n")
+        subprocess.run(["timedatectl", "set-timezone", tz], timeout=10)
+        return jsonify(ok=True)
+    if action == "password":
+        p = d.get("password", "")
+        if len(p) < 6:
+            return jsonify(error="6 caractères minimum"), 400
+        cc.write_json(AUTH_FILE, {"admin": generate_password_hash(p)})
+        return jsonify(ok=True)
+    if action in ("reboot", "poweroff"):
+        _run_detached(["systemctl", action])
+        return jsonify(ok=True)
+    return jsonify(error="action inconnue"), 400
+
+
+@app.template_filter("go")
+def human_size(n):
+    return "%.1f Go" % (n / 1e9)
+
+
+@app.template_filter("caption")
+def caption(n):
+    return cc.caption_from_name(n)
+
+
+if __name__ == "__main__":
+    port = int(os.environ.get("CADRE_PORT", "80"))
+    try:
+        from waitress import serve
+        serve(app, host="0.0.0.0", port=port, threads=4, max_request_body_size=600 * 1024 * 1024)
+    except ImportError:
+        app.run(host="0.0.0.0", port=port, threaded=True)

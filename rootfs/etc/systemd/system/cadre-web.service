@@ -1,0 +1,17 @@
+[Unit]
+Description=Cadre photo : interface web
+After=cadre-boot.service network.target
+Wants=cadre-boot.service
+
+[Service]
+Type=simple
+Environment=CADRE_ON_DEVICE=1 PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 /opt/cadre/web/app.py
+Restart=always
+RestartSec=3
+Nice=5
+# l'interface peut planter sans toucher au diaporama (et inversement)
+MemoryMax=400M
+
+[Install]
+WantedBy=multi-user.target

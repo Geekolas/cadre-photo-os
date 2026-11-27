@@ -1,0 +1,116 @@
+#!/bin/bash
+# Cadre photo : préparation à chaque démarrage.
+#  - 1er démarrage : agrandit la partition de données à toute la carte SD
+#  - applique cadre.txt (partition boot) : nom, fuseau, SSH, lecture seule, réinitialisation
+#  - appel "cadre-boot hostname" : réapplique seulement le nom (depuis l'interface web)
+set -u
+BOOT=/boot/firmware
+CONF=$BOOT/cadre.txt
+DATA=/data
+STATE=$DATA/config
+mkdir -p /run/cadre "$STATE"
+log() { echo "[cadre-boot] $*"; }
+
+# lecture de cadre.txt : CLE=valeur (tolère CRLF / BOM / guillemets)
+declare -A C
+if [ -f "$CONF" ]; then
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%$'\r'}"; line="${line#$'\xef\xbb\xbf'}"
+    [[ "$line" =~ ^[[:space:]]*# ]] && continue
+    [[ "$line" == *=* ]] || continue
+    k="${line%%=*}"; v="${line#*=}"
+    k="$(echo "$k" | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]')"
+    v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"
+    if [[ ${#v} -ge 2 && ( "${v:0:1}" == '"' && "${v: -1}" == '"' || "${v:0:1}" == "'" && "${v: -1}" == "'" ) ]]; then v="${v:1:${#v}-2}"; fi
+    C[$k]="$v"
+  done < "$CONF"
+fi
+yes() { case "${1,,}" in 1|oui|yes|true|vrai|on) return 0;; esac; return 1; }
+
+apply_hostname() {
+  local name="${C[NOM_CADRE]:-}"
+  [ -z "$name" ] && [ -s "$STATE/hostname" ] && name="$(head -n1 "$STATE/hostname")"
+  if [ -z "$name" ]; then
+    serial="$(tr -d '\0' < /sys/firmware/devicetree/base/serial-number 2>/dev/null || awk '/Serial/{print $3}' /proc/cpuinfo)"
+    suffix="$(echo "${serial:-0000}" | tail -c 5 | tr '[:lower:]' '[:upper:]')"
+    name="cadre-${suffix}"
+    echo "$name" > "$STATE/hostname"
+  fi
+  name="$(echo "$name" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9-\n' '-' | head -c 30)"
+  if [ "$(cat /etc/hostname 2>/dev/null)" != "$name" ]; then
+    echo "$name" > /etc/hostname
+    sed -i '/^127\.0\.1\.1/d' /etc/hosts
+    echo "127.0.1.1	$name" >> /etc/hosts
+  fi
+  hostname "$name"
+  log "nom : $name"
+}
+
+if [ "${1:-}" = "hostname" ]; then
+  apply_hostname
+  systemctl restart avahi-daemon 2>/dev/null || true
+  exit 0
+fi
+
+# --- 1er démarrage : partition de données à la taille de la carte -------------
+if [ ! -e "$STATE/.partition-agrandie" ] && mountpoint -q "$DATA"; then
+  src="$(findmnt -no SOURCE "$DATA")"
+  disk="/dev/$(lsblk -no PKNAME "$src" | head -n1)"
+  partn="$(cat /sys/class/block/$(basename "$src")/partition 2>/dev/null)"
+  if [ -b "$disk" ] && [ -n "$partn" ]; then
+    log "agrandissement de $src sur $disk"
+    growpart "$disk" "$partn" && partx -u "$disk" 2>/dev/null; resize2fs "$src" && touch "$STATE/.partition-agrandie"
+  fi
+fi
+mkdir -p "$DATA/photos/Général"
+
+# --- réinitialisation d'usine : fichier "reset" (ou reset.txt) sur la partition boot
+for f in "$BOOT/reset" "$BOOT/reset.txt"; do
+  if [ -e "$f" ]; then
+    log "réinitialisation demandée"
+    rm -f "$STATE/auth.json" "$STATE/settings.json" "$STATE/hostname" "$STATE/timezone"
+    if grep -qi "photos" "$f" 2>/dev/null; then rm -rf "$DATA/photos" "$DATA/thumbs" "$DATA/masquees"; mkdir -p "$DATA/photos/Général"; fi
+    rm -f /etc/NetworkManager/system-connections/cadre-*.nmconnection
+    rm -f "$f"
+  fi
+done
+
+apply_hostname
+
+# --- fuseau horaire --------------------------------------------------------
+tz="${C[FUSEAU_HORAIRE]:-}"
+[ -z "$tz" ] && [ -s "$STATE/timezone" ] && tz="$(head -n1 "$STATE/timezone")"
+tz="${tz:-Europe/Paris}"
+if [ -e "/usr/share/zoneinfo/$tz" ] && [ "$(cat /etc/timezone 2>/dev/null)" != "$tz" ]; then
+  ln -sf "/usr/share/zoneinfo/$tz" /etc/localtime
+  echo "$tz" > /etc/timezone
+  log "fuseau : $tz"
+fi
+
+# --- options pour l'afficheur ---------------------------------------------
+echo "CADRE_AFFICHAGE=${C[AFFICHAGE]:-auto}" > /run/cadre/env
+
+# --- SSH (désactivé par défaut) -------------------------------------------
+if yes "${C[SSH]:-non}"; then
+  if [ -n "${C[SSH_MOT_DE_PASSE]:-}" ]; then
+    echo "cadre:${C[SSH_MOT_DE_PASSE]}" | chpasswd && usermod -U cadre
+  fi
+  ssh-keygen -A >/dev/null 2>&1
+  systemctl enable ssh 2>/dev/null; systemctl start ssh --no-block 2>/dev/null
+  log "SSH activé (utilisateur : cadre)"
+elif [ -e /etc/cadre-ssh-off ] || [ -n "${C[SSH]:-}" ]; then
+  systemctl disable ssh 2>/dev/null; systemctl stop ssh --no-block 2>/dev/null
+fi
+
+# --- racine en lecture seule (option, via l'outil officiel raspi-config) ----
+if command -v raspi-config >/dev/null; then
+  ovl_on=0; grep -q "overlayroot=tmpfs" "$BOOT/cmdline.txt" && ovl_on=1
+  if yes "${C[LECTURE_SEULE]:-non}" && [ $ovl_on = 0 ]; then
+    log "activation de la racine en lecture seule puis redémarrage"
+    raspi-config nonint do_overlayfs 0 && systemctl reboot --no-block
+  elif [ -n "${C[LECTURE_SEULE]:-}" ] && ! yes "${C[LECTURE_SEULE]}" && [ $ovl_on = 1 ]; then
+    log "désactivation de la racine en lecture seule puis redémarrage"
+    raspi-config nonint do_overlayfs 1 && systemctl reboot --no-block
+  fi
+fi
+exit 0

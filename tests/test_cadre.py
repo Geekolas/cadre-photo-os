@@ -1,0 +1,162 @@
+"""Tests hors matériel : composition des images, liste de lecture, interface web."""
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TMP = tempfile.mkdtemp()
+os.environ["CADRE_DATA"] = os.path.join(TMP, "data")
+os.environ["CADRE_RUN"] = os.path.join(TMP, "run")
+sys.path.insert(0, os.path.join(ROOT, "rootfs/opt/cadre"))
+sys.path.insert(0, os.path.join(ROOT, "rootfs/opt/cadre/web"))
+
+from PIL import Image  # noqa: E402
+
+import cadre_common as cc  # noqa: E402
+import slideshow  # noqa: E402
+
+
+def jpeg(w, h, color, orientation=None, date=None):
+    im = Image.new("RGB", (w, h), color)
+    for x in range(0, w, 40):  # un motif pour vérifier l'orientation
+        im.paste((255, 255, 255), (x, 0, x + 10, h // 4))
+    ex = Image.Exif()
+    if orientation:
+        ex[0x0112] = orientation
+    if date:
+        ex.get_ifd(0x8769)[36867] = date
+    b = io.BytesIO()
+    im.save(b, "JPEG", exif=ex.tobytes())
+    b.seek(0)
+    return b
+
+
+def test_compose():
+    p = os.path.join(TMP, "p.jpg")
+    open(p, "wb").write(jpeg(400, 300, (200, 0, 0), orientation=6).read())
+    s = dict(cc.DEFAULT_SETTINGS)
+    for fit in ("contain", "cover"):
+        s["fit"] = fit
+        im = slideshow.compose_photo(p, (1920, 1080), s)
+        assert im.size == (1920, 1080)
+    s["show_clock"] = True
+    s["show_caption"] = True
+    slideshow.draw_overlays(im, s, "01/02/2026")
+    w = slideshow.compose_welcome((800, 480), s, 0)
+    assert w.size == (800, 480)
+    assert slideshow.to_physical(Image.new("RGB", (1080, 1920)), 90).size == (1920, 1080)
+    print("ok compose")
+
+
+def test_playlist():
+    cc.ensure_dirs()
+    a = os.path.join(cc.PHOTOS_DIR, "A")
+    os.makedirs(a, exist_ok=True)
+    for i in range(5):
+        open(os.path.join(a, "2026010%d-000000_x%d.jpg" % (i + 1, i)), "wb").write(jpeg(64, 48, (0, 0, 200)).read())
+    s = dict(cc.DEFAULT_SETTINGS, albums=["A"])
+    pl = slideshow.Playlist()
+    assert pl.scan(s) == 5
+    seen = [pl.next(s) for _ in range(5)]
+    assert len(set(seen)) == 5, "pas de répétition avant d'avoir tout montré"
+    s["order"] = "date"
+    pl = slideshow.Playlist()
+    pl.scan(s)
+    names = [pl.next(s)[1] for _ in range(5)]
+    assert names == sorted(names)
+    assert pl.prev()[1] == names[3]
+    assert slideshow.in_schedule({"schedule_enabled": True, "schedule_on": "22:00", "schedule_off": "06:00"},
+                                 __import__("datetime").datetime(2026, 1, 1, 23, 0))
+    assert not slideshow.in_schedule({"schedule_enabled": True, "schedule_on": "07:00", "schedule_off": "23:00"},
+                                     __import__("datetime").datetime(2026, 1, 1, 3, 0))
+    print("ok playlist")
+
+
+def test_slideshow_run():
+    out = os.path.join(TMP, "frames")
+    r = subprocess.run([sys.executable, os.path.join(ROOT, "rootfs/opt/cadre/slideshow.py"),
+                        "--test-output", out, "--max-frames", "2"], env=dict(os.environ), timeout=60)
+    assert r.returncode == 0
+    assert len(os.listdir(out)) == 2
+    print("ok slideshow")
+
+
+def test_web():
+    import app as webapp
+    c = webapp.app.test_client()
+    r = c.get("/")
+    assert r.status_code == 302 and "premier-demarrage" in r.location
+    r = c.post("/premier-demarrage", data={"p1": "secret1", "p2": "secret1"})
+    assert r.status_code == 302
+    c.get("/")
+    with c.session_transaction() as sess:
+        tok = sess["csrf"]
+    H = {"X-Csrf": tok}
+    assert c.post("/api/albums", json={"action": "create", "name": "Vacances 2026"}).status_code == 403
+    r = c.post("/api/albums", json={"action": "create", "name": "Vacances 2026"}, headers=H)
+    assert r.status_code == 200, r.data
+    big = jpeg(4000, 3000, (10, 120, 10), orientation=6, date="2025:07:14 12:30:00")
+    r = c.post("/api/upload", data={"album": "Vacances 2026", "photos": (big, "IMG_0001.JPG")},
+               headers=H, content_type="multipart/form-data")
+    assert r.status_code == 200, r.data
+    name = r.get_json()["ok"][0]
+    assert name.startswith("20250714-123000_IMG_0001"), name
+    im = Image.open(os.path.join(cc.PHOTOS_DIR, "Vacances 2026", name))
+    assert im.size == (1920, 2560), im.size  # tournée selon l'EXIF, réduite pour l'écran
+    assert not im.getexif().get(0x0112)
+    r = c.post("/api/upload", data={"album": "Vacances 2026", "photos": (io.BytesIO(b"pas une image"), "x.jpg")},
+               headers=H, content_type="multipart/form-data")
+    assert r.status_code == 400
+    assert c.get("/?album=Vacances%202026").status_code == 200
+    assert c.get("/vignette/Vacances%202026/" + name).status_code == 200
+    assert c.get("/reglages").status_code == 200
+    r = c.post("/reglages", data={"csrf": tok, "interval": "2", "interval_unit": "60", "order": "date",
+                                   "transition": "fade", "fit": "cover", "rotation": "90",
+                                   "albums": ["Vacances 2026"], "schedule_enabled": "on",
+                                   "schedule_on": "08:00", "schedule_off": "22:30"})
+    assert r.status_code == 302
+    s = cc.load_settings()
+    assert s["interval"] == 120 and s["rotation"] == 90 and s["albums"] == ["Vacances 2026"]
+    assert c.get("/systeme").status_code == 200
+    assert c.post("/api/control", json={"cmd": "next"}, headers=H).status_code == 200
+    assert open(cc.CMD_FILE).read() == "next"
+    r = c.post("/api/albums", json={"action": "rename", "name": "Vacances 2026", "new": "Été"}, headers=H)
+    assert r.status_code == 200 and cc.load_settings()["albums"] == ["Été"]
+    r = c.post("/api/photos", json={"action": "delete", "album": "Été", "names": [name]}, headers=H)
+    assert r.get_json()["done"] == 1
+    assert c.get("/photo/..%2f..%2fetc/passwd").status_code == 404
+    # portail captif
+    os.makedirs(cc.RUN_DIR, exist_ok=True)
+    open(cc.AP_FILE, "w").write('{"ssid": "Cadre-Photo-Setup"}')
+    r = c.get("/generate_204", headers={"Host": "connectivitycheck.gstatic.com"})
+    assert r.status_code == 302 and r.location.startswith("http://10.42.0.1")
+    os.unlink(cc.AP_FILE)
+    c.get("/deconnexion")
+    assert c.get("/").status_code == 302
+    r = c.post("/connexion", data={"p": "secret1"})
+    assert r.status_code == 302
+    print("ok web")
+
+
+def test_boot_conf():
+    p = os.path.join(TMP, "cadre.txt")
+    open(p, "wb").write(b'\xef\xbb\xbf# x\r\nwifi_nom = "Ma Box"\r\nWIFI_MOT_DE_PASSE=a=b\r\n')
+    c = cc.read_boot_conf(p)
+    assert c == {"WIFI_NOM": "Ma Box", "WIFI_MOT_DE_PASSE": "a=b"}, c
+    print("ok cadre.txt")
+
+
+if __name__ == "__main__":
+    try:
+        test_boot_conf()
+        test_compose()
+        test_playlist()
+        test_slideshow_run()
+        test_web()
+    finally:
+        shutil.rmtree(TMP, ignore_errors=True)
+    print("TOUS LES TESTS PASSENT")

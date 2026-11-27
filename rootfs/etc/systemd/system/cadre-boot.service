@@ -1,0 +1,14 @@
+[Unit]
+Description=Cadre photo : préparation au démarrage (partition, nom, cadre.txt)
+After=local-fs.target
+Before=NetworkManager.service avahi-daemon.service cadre-slideshow.service cadre-web.service cadre-network.service ssh.service
+Wants=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/cadre-boot
+TimeoutStartSec=120
+
+[Install]
+WantedBy=multi-user.target

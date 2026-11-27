@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Cadre photo{% endblock %} · {{ hostname }}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header>
+  <a class="brand" href="/">🖼️ {{ hostname }}</a>
+  {% if session.ok %}
+  <nav>
+    <a href="/" class="{{ 'on' if request.path == '/' }}">Photos</a>
+    <a href="/reglages" class="{{ 'on' if request.path == '/reglages' }}">Affichage</a>
+    <a href="/systeme" class="{{ 'on' if request.path == '/systeme' }}">Système</a>
+  </nav>
+  {% endif %}
+</header>
+<main>
+{% with msgs = get_flashed_messages() %}{% for m in msgs %}<p class="flash">{{ m }}</p>{% endfor %}{% endwith %}
+{% block body %}{% endblock %}
+</main>
+<script>
+const CSRF = "{{ csrf }}";
+async function api(url, data) {
+  const r = await fetch(url, {method: "POST", headers: {"Content-Type": "application/json", "X-Csrf": CSRF}, body: JSON.stringify(data || {})});
+  let j = {}; try { j = await r.json(); } catch (e) {}
+  if (!r.ok) { alert(j.error || ("Erreur " + r.status)); throw new Error(j.error); }
+  return j;
+}
+</script>
+{% block scripts %}{% endblock %}
+</body>
+</html>
