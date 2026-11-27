@@ -55,12 +55,15 @@ jobs:
           path: deploy/*
           compression-level: 0
           retention-days: 30
-      - name: Publication (tag v*)
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publication en Release
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.v.outputs.version }}
         run: |
-          gh release create "$GITHUB_REF_NAME" deploy/* --prerelease \
-            --title "Cadre photo $GITHUB_REF_NAME" \
-            --notes "Image pour Raspberry Pi 3 / 4 / 5 / Zero 2 W (arm64). Voir le README pour flasher et tester." \
-          || gh release upload "$GITHUB_REF_NAME" deploy/* --clobber
+          # tag v* poussé : release de ce nom ; sinon pré-version créée sur ce commit
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then TAG="$GITHUB_REF_NAME"; else TAG="test-$V"; fi
+          gh release create "$TAG" deploy/* --prerelease --target "$GITHUB_SHA" \
+            --title "Cadre photo $TAG" \
+            --notes "Image pour Raspberry Pi 3 / 4 / 5 / Zero 2 W (arm64), branche ${GITHUB_REF_NAME}. Téléchargez le fichier .img.xz puis suivez le README pour flasher et tester." \
+          || gh release upload "$TAG" deploy/* --clobber
