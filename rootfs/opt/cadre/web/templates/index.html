@@ -1,0 +1,129 @@
+{% extends "base.html" %}
+{% block body %}
+<section class="card now" id="now">
+  <img id="now-img" alt="">
+  <div>
+    <h2>En ce moment</h2>
+    <p id="now-txt" class="muted">…</p>
+    <div class="row">
+      <button onclick="ctl('prev')" title="Précédente">⏮</button>
+      <button onclick="ctl('toggle')" id="pp" title="Pause / lecture">⏸</button>
+      <button onclick="ctl('next')" title="Suivante">⏭</button>
+      <button onclick="if(confirm('Masquer cette photo ? Elle ne sera plus diffusée.'))ctl('hide')" class="danger">Masquer</button>
+    </div>
+  </div>
+</section>
+
+<section class="card">
+  <div class="albums">
+    {% for a in albums %}
+      <a href="/?album={{ a|urlencode }}" class="chip {{ 'on' if a == album }}">{{ a }} <small>{{ counts[a] }}</small>{% if not diffuses or a in diffuses %} 📺{% endif %}</a>
+    {% endfor %}
+    <button class="chip" onclick="newAlbum()">+ Album</button>
+  </div>
+  <div class="row small">
+    <button onclick="renameAlbum()">Renommer « {{ album }} »</button>
+    <button class="danger" onclick="delAlbum()">Supprimer l'album</button>
+    <a href="/reglages">Albums diffusés : {{ diffuses|join(', ') if diffuses else 'tous' }}</a>
+  </div>
+</section>
+
+<section class="card">
+  <label class="drop" id="drop">
+    <input type="file" id="files" accept="image/*,.heic,.heif" multiple hidden>
+    <b>📷 Ajouter des photos à « {{ album }} »</b><br>
+    <span class="muted">Touchez ici ou glissez-déposez (JPEG, PNG, WebP, HEIC)</span>
+  </label>
+  <div id="prog" hidden><progress id="bar" max="100" value="0"></progress> <span id="progtxt"></span></div>
+  <p id="uperr" class="err" hidden></p>
+</section>
+
+<section class="card">
+  <div class="row">
+    <h2 style="flex:1">{{ photos|length }} photo{{ 's' if photos|length > 1 }}</h2>
+    <button onclick="selAll()">Tout sélectionner</button>
+  </div>
+  <div class="row small" id="selbar" hidden>
+    <span id="selcount"></span>
+    <button class="danger" onclick="bulk('delete')">Supprimer</button>
+    <select id="moveto"><option value="">Déplacer vers…</option>{% for a in albums if a != album %}<option>{{ a }}</option>{% endfor %}</select>
+  </div>
+  <div class="grid">
+    {% for p in photos %}
+    <figure data-name="{{ p }}" onclick="toggleSel(this)">
+      <img loading="lazy" src="/vignette/{{ album|urlencode }}/{{ p|urlencode }}" alt="">
+      <figcaption>{{ p|caption }}</figcaption>
+    </figure>
+    {% else %}
+    <p class="muted">Aucune photo dans cet album pour l'instant.</p>
+    {% endfor %}
+  </div>
+</section>
+{% endblock %}
+{% block scripts %}
+<script>
+const ALBUM = {{ album|tojson }};
+async function ctl(cmd) { await api("/api/control", {cmd}); setTimeout(refreshNow, 1500); }
+async function refreshNow() {
+  try {
+    const r = await fetch("/api/now"); const j = await r.json();
+    const img = document.getElementById("now-img");
+    if (j.photo) {
+      img.src = "/vignette/" + encodeURIComponent(j.album) + "/" + encodeURIComponent(j.photo);
+      img.hidden = false;
+      document.getElementById("now-txt").textContent = j.album + " · " + j.count + " photos en diffusion" + (j.paused ? " · en pause" : "");
+    } else {
+      img.hidden = true;
+      document.getElementById("now-txt").textContent = "Aucune photo diffusée (écran d'accueil).";
+    }
+    document.getElementById("pp").textContent = j.paused ? "▶" : "⏸";
+  } catch (e) {}
+}
+refreshNow(); setInterval(refreshNow, 5000);
+
+async function newAlbum() { const n = prompt("Nom du nouvel album"); if (n) { const j = await api("/api/albums", {action: "create", name: n}); location = "/?album=" + encodeURIComponent(j.album); } }
+async function renameAlbum() { const n = prompt("Nouveau nom", ALBUM); if (n && n !== ALBUM) { const j = await api("/api/albums", {action: "rename", name: ALBUM, new: n}); location = "/?album=" + encodeURIComponent(j.album); } }
+async function delAlbum() { if (confirm("Supprimer l'album « " + ALBUM + " » et toutes ses photos ?")) { await api("/api/albums", {action: "delete", name: ALBUM}); location = "/"; } }
+
+function selected() { return [...document.querySelectorAll("figure.sel")].map(f => f.dataset.name); }
+function updSel() { const n = selected().length; document.getElementById("selbar").hidden = !n; document.getElementById("selcount").textContent = n + " sélectionnée(s)"; }
+function toggleSel(f) { f.classList.toggle("sel"); updSel(); }
+function selAll() { const figs = document.querySelectorAll("figure"); const all = [...figs].every(f => f.classList.contains("sel")); figs.forEach(f => f.classList.toggle("sel", !all)); updSel(); }
+async function bulk(action, target) {
+  const names = selected(); if (!names.length) return;
+  if (action === "delete" && !confirm("Supprimer " + names.length + " photo(s) ?")) return;
+  await api("/api/photos", {action, album: ALBUM, names, target}); location.reload();
+}
+document.getElementById("moveto").onchange = e => { if (e.target.value) bulk("move", e.target.value); };
+
+// Envoi : une photo par requête (barre de progression fiable, centaines de photos possibles)
+const input = document.getElementById("files"), drop = document.getElementById("drop");
+input.onchange = () => upload([...input.files]);
+drop.ondragover = e => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over"); upload([...e.dataTransfer.files]); };
+function sendOne(file, onprog) {
+  return new Promise((res) => {
+    const fd = new FormData(); fd.append("album", ALBUM); fd.append("photos", file);
+    const x = new XMLHttpRequest(); x.open("POST", "/api/upload"); x.setRequestHeader("X-Csrf", CSRF);
+    x.upload.onprogress = e => e.lengthComputable && onprog(e.loaded / e.total);
+    x.onload = () => { let j = {}; try { j = JSON.parse(x.responseText); } catch (e) {} res(x.status === 200 ? null : ((j.errors && j.errors[0] && j.errors[0].error) || ("erreur " + x.status))); };
+    x.onerror = () => res("connexion perdue");
+    x.send(fd);
+  });
+}
+async function upload(files) {
+  if (!files.length) return;
+  const bar = document.getElementById("bar"), txt = document.getElementById("progtxt"), err = document.getElementById("uperr");
+  document.getElementById("prog").hidden = false; const errs = [];
+  for (let i = 0; i < files.length; i++) {
+    txt.textContent = (i + 1) + " / " + files.length;
+    const e = await sendOne(files[i], p => bar.value = ((i + p) / files.length) * 100);
+    if (e) errs.push(files[i].name + " : " + e);
+  }
+  bar.value = 100; txt.textContent = "Terminé : " + (files.length - errs.length) + " photo(s) ajoutée(s)";
+  if (errs.length) { err.hidden = false; err.textContent = "Non ajoutées : " + errs.join(" ; "); }
+  else setTimeout(() => location.reload(), 800);
+}
+</script>
+{% endblock %}

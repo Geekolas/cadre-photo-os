@@ -1,0 +1,151 @@
+#!/bin/bash
+# Cadre photo : gestion du Wi-Fi.
+#   cadre-wifi daemon               applique cadre.txt puis surveille la connexion ;
+#                                   sans réseau, ouvre le point d'accès "Cadre-Photo-Setup"
+#   cadre-wifi connect SSID [MDP]   se connecte à un réseau (appelé par l'interface web)
+set -u
+CONF=/boot/firmware/cadre.txt
+RUN=/run/cadre
+AP_CON=cadre-setup
+IFACE=wlan0
+mkdir -p "$RUN"
+log() { echo "[cadre-wifi] $*"; }
+
+conf() {  # conf CLE → valeur dans cadre.txt
+  [ -f "$CONF" ] || return 0
+  sed -e 's/\r$//' -e '1s/^\xEF\xBB\xBF//' "$CONF" | awk -v k="$1" -F= '
+    /^[[:space:]]*#/ {next}
+    { key=$1; gsub(/[[:space:]]/,"",key); if (toupper(key)==k) { sub(/^[^=]*=/,""); v=$0 } }
+    END { gsub(/^[[:space:]]+|[[:space:]]+$/,"",v); if (v ~ /^".*"$/ || v ~ /^\x27.*\x27$/) v=substr(v,2,length(v)-2); printf "%s", v }'
+}
+
+has_wifi() { [ -e "/sys/class/net/$IFACE" ]; }
+
+connected() {  # vrai si une connexion autre que le point d'accès est active
+  nmcli -t -f NAME,TYPE,STATE con show --active 2>/dev/null \
+    | grep -v "^$AP_CON:" | grep -v ":loopback:" | grep -q ":activated$"
+}
+
+ap_active() { nmcli -t -f NAME con show --active 2>/dev/null | grep -qx "$AP_CON"; }
+
+set_country() {
+  local c; c="$(conf WIFI_PAYS)"; c="${c:-FR}"; c="${c^^}"
+  rfkill unblock wifi 2>/dev/null || true
+  if command -v raspi-config >/dev/null; then
+    raspi-config nonint do_wifi_country "$c" >/dev/null 2>&1 || iw reg set "$c" 2>/dev/null
+  else
+    iw reg set "$c" 2>/dev/null
+  fi
+  nmcli radio wifi on 2>/dev/null || true
+}
+
+add_or_update() {  # add_or_update SSID MDP [hidden]
+  local ssid="$1" psk="$2" name="cadre-wifi"
+  nmcli con delete "$name" >/dev/null 2>&1
+  local args=(con add type wifi ifname "$IFACE" con-name "$name" ssid "$ssid"
+              connection.autoconnect yes connection.autoconnect-priority 10 802-11-wireless.hidden yes)
+  if [ -n "$psk" ]; then args+=(wifi-sec.key-mgmt wpa-psk wifi-sec.psk "$psk"); fi
+  nmcli "${args[@]}" >/dev/null
+}
+
+apply_conf() {
+  local ssid psk sig
+  ssid="$(conf WIFI_NOM)"; psk="$(conf WIFI_MOT_DE_PASSE)"
+  [ -z "$ssid" ] && return 0
+  sig="$(printf '%s\n%s' "$ssid" "$psk" | sha256sum | cut -c1-16)"
+  if [ "$(cat /data/config/.wifi-conf 2>/dev/null)" != "$sig" ] || ! nmcli -t -f NAME con show | grep -qx cadre-wifi; then
+    log "Wi-Fi depuis cadre.txt : $ssid"
+    add_or_update "$ssid" "$psk" && echo "$sig" > /data/config/.wifi-conf
+  fi
+}
+
+scan() {
+  nmcli dev wifi rescan ifname "$IFACE" >/dev/null 2>&1; sleep 4
+  nmcli -t -f SSID,SIGNAL,SECURITY dev wifi list ifname "$IFACE" 2>/dev/null | python3 -c '
+import json, sys
+out = []
+for line in sys.stdin:
+    p = line.rstrip("\n").replace("\\:", "\0").split(":")
+    if len(p) >= 3 and p[0]:
+        out.append({"ssid": p[0].replace("\0", ":"), "signal": int(p[1] or 0), "security": p[2]})
+json.dump(out, open("/run/cadre/wifi-scan.json.tmp", "w"))' && mv "$RUN/wifi-scan.json.tmp" "$RUN/wifi-scan.json"
+}
+
+ap_start() {
+  local ssid; ssid="$(conf NOM_POINT_ACCES)"; ssid="${ssid:-Cadre-Photo-Setup}"
+  if ! nmcli -t -f NAME con show | grep -qx "$AP_CON"; then
+    nmcli con add type wifi ifname "$IFACE" con-name "$AP_CON" autoconnect no ssid "$ssid" \
+      802-11-wireless.mode ap 802-11-wireless.band bg 802-11-wireless.channel 6 \
+      ipv4.method shared ipv4.addresses 10.42.0.1/24 ipv6.method disabled >/dev/null
+  fi
+  nmcli con modify "$AP_CON" 802-11-wireless.ssid "$ssid" >/dev/null 2>&1
+  if nmcli con up "$AP_CON" >/dev/null 2>&1; then
+    printf '{"ssid": "%s"}' "$ssid" > "$RUN/ap-mode"
+    log "point d'accès ouvert : $ssid"
+    return 0
+  fi
+  log "échec d'ouverture du point d'accès"; return 1
+}
+
+ap_stop() {
+  rm -f "$RUN/ap-mode"
+  nmcli con down "$AP_CON" >/dev/null 2>&1 || true
+}
+
+ap_clients() { iw dev "$IFACE" station dump 2>/dev/null | grep -c '^Station'; }
+
+wait_connected() {  # wait_connected SECONDES
+  local i
+  for ((i = 0; i < $1; i++)); do connected && return 0; sleep 1; done
+  return 1
+}
+
+case "${1:-daemon}" in
+  connect)
+    ssid="${2:-}"; psk="${3:-}"
+    [ -z "$ssid" ] && exit 1
+    date +%s > "$RUN/connecting"
+    ap_stop; sleep 2
+    add_or_update "$ssid" "$psk"
+    if nmcli con up cadre-wifi >/dev/null 2>&1 && wait_connected 20; then
+      log "connecté à $ssid"
+    else
+      log "connexion à $ssid impossible"
+    fi
+    rm -f "$RUN/connecting"
+    ;;
+  daemon)
+    rm -f "$RUN/ap-mode" "$RUN/connecting"
+    for _ in $(seq 30); do nmcli general status >/dev/null 2>&1 && break; sleep 1; done
+    if has_wifi; then set_country; apply_conf; nmcli con up cadre-wifi >/dev/null 2>&1 & fi
+    # délai de grâce : Ethernet / Wi-Fi connu
+    grace="$(conf DELAI_POINT_ACCES)"; grace="${grace:-60}"
+    wait_connected "$grace" && log "réseau OK"
+    ap_since=0
+    while true; do
+      if [ -e "$RUN/connecting" ] && [ $(( $(date +%s) - $(cat "$RUN/connecting") )) -lt 90 ]; then
+        sleep 5; continue
+      fi
+      if connected; then
+        if [ -e "$RUN/ap-mode" ] || ap_active; then ap_stop; fi
+        sleep 10; continue
+      fi
+      if ! has_wifi; then sleep 10; continue; fi
+      if ! ap_active; then
+        scan
+        ap_start && ap_since=$(date +%s)
+        sleep 10; continue
+      fi
+      # en mode point d'accès depuis 5 min sans personne connecté : on réessaie les réseaux connus
+      if [ $(( $(date +%s) - ap_since )) -gt 300 ] && [ "$(ap_clients)" = 0 ]; then
+        log "nouvel essai des réseaux connus"
+        ap_stop
+        nmcli con up cadre-wifi >/dev/null 2>&1 &
+        wait_connected 45 || true
+        ap_since=$(date +%s)
+        continue
+      fi
+      sleep 10
+    done
+    ;;
+esac

@@ -1,3 +1,97 @@
 # Cadre photo OS
 
-Image Raspberry Pi qui démarre directement en cadre photo numérique.
+Une image à flasher sur une carte microSD pour transformer un Raspberry Pi en cadre photo numérique : il démarre directement en diaporama plein écran, et les photos s'ajoutent depuis un téléphone ou un ordinateur via une page web locale.
+
+Modèles visés : Raspberry Pi 3 B / B+ (Full HD maximum), Pi 4, Pi 5, Pi Zero 2 W. Le Pi 1, le Pi 2 et le Zero premier modèle ne sont pas pris en charge.
+
+> **Première installation ?** Suivez le [mode d'emploi pas à pas pour débutant](docs/INSTALLATION.md).
+
+## Guide rapide
+
+### 1. Récupérer l'image
+
+Sur la page [Releases](../../releases) du dépôt, téléchargez `cadre-photo-os-<version>.img.xz` (inutile de le décompresser).
+
+Les images construites à chaque modification sont aussi dans l'onglet **Actions** : ouvrez le dernier « Construire l'image » réussi, puis l'artefact en bas de page. Il faut alors dézipper l'artefact pour obtenir le `.img.xz`.
+
+### 2. Flasher la carte (8 Go minimum)
+
+1. Ouvrez [Raspberry Pi Imager](https://www.raspberrypi.com/software/).
+2. Appareil : votre modèle. Système : **Use custom / Utiliser une image personnalisée**, puis choisissez le fichier `.img.xz`.
+3. Si Imager propose de **modifier les réglages** (personnalisation de l'OS), vous pouvez y saisir votre Wi-Fi : c'est pris en charge. Pas besoin de créer un utilisateur, ni d'activer SSH.
+4. Écrivez la carte.
+
+balenaEtcher fonctionne aussi (sans la personnalisation).
+
+### 3. Renseigner le Wi-Fi (si vous ne l'avez pas fait dans Imager)
+
+Retirez puis réinsérez la carte dans l'ordinateur : une partition **bootfs** apparaît. Ouvrez le fichier `cadre.txt` avec le Bloc-notes (Windows) ou TextEdit (Mac), puis retirez le `#` devant ces deux lignes et complétez-les :
+
+```
+WIFI_NOM=Nom-exact-de-votre-box
+WIFI_MOT_DE_PASSE=mot-de-passe-du-wifi
+```
+
+Enregistrez, puis éjectez la carte proprement.
+
+Autres options dans le même fichier : nom du cadre, fuseau horaire, SSH, racine en lecture seule.
+
+Avec un câble Ethernet branché, il n'y a rien à renseigner.
+
+### 4. Démarrer
+
+Insérez la carte, branchez l'écran HDMI, puis l'alimentation. Le premier démarrage prend 1 à 2 minutes : le cadre agrandit sa partition de données à toute la carte.
+
+L'écran affiche ensuite un accueil avec l'adresse du cadre, par exemple `http://cadre-4f2a.local`, son adresse IP et un QR code.
+
+**Sans réseau** : au bout d'une minute environ, le cadre ouvre un Wi-Fi **Cadre-Photo-Setup** et l'écran affiche deux QR codes. Le premier connecte votre téléphone à ce Wi-Fi, le second ouvre la page `http://10.42.0.1` où vous choisissez votre box. Il faut d'abord créer le mot de passe administrateur.
+
+### 5. Ajouter des photos
+
+Ouvrez l'adresse affichée depuis un appareil connecté au même réseau. À la première visite, choisissez le mot de passe administrateur. Ensuite :
+
+- **Photos** : créer des albums, envoyer des photos (sélection multiple, glisser-déposer), supprimer, déplacer, et piloter la photo en cours (précédente, pause, suivante, masquer).
+- **Affichage** : durée par photo, ordre, fondu, cadrage, fond flou, rotation, albums diffusés, heure à l'écran, mise en veille la nuit, mode événement.
+- **Système** : Wi-Fi, nom, fuseau horaire, mot de passe, redémarrer, éteindre.
+
+Une photo ajoutée apparaît dans le diaporama en quelques secondes.
+
+### Réinitialisation
+
+Créez un fichier vide nommé `reset` sur la partition bootfs : au démarrage suivant, le mot de passe et les réglages sont effacés, mais les photos sont conservées. Si vous écrivez `photos` dans ce fichier, tout est effacé.
+
+## Dépannage
+
+| Symptôme | Piste |
+| --- | --- |
+| `cadre-xxxx.local` ne répond pas | Utilisez l'adresse IP affichée à l'écran. Sur Android, ou sur Windows sans Bonjour, `.local` ne fonctionne pas toujours. |
+| Écran noir après le logo | Activez `SSH=oui` dans `cadre.txt`, puis `ssh cadre@<ip>` et `journalctl -u cadre-slideshow -b`. Essayez aussi `AFFICHAGE=sdl`. |
+| Le Wi-Fi ne se connecte pas | Vérifiez majuscules et espaces dans `WIFI_NOM`. Le Pi 3 et le Zero 2 W ne captent que le 2,4 GHz. |
+
+## Comment c'est construit
+
+- **Base** : Raspberry Pi OS Lite arm64 (Bookworm), image officielle figée, personnalisée dans un chroot : `build/build-image.sh` et `build/chroot-setup.sh`.
+- **Partitions** : `bootfs` (FAT32, avec `cadre.txt`), `rootfs` (système) et `CADREDATA` (ext4, montée sur `/data`, agrandie au 1er démarrage). Photos, réglages et mot de passe sont tous dans `/data`.
+- **Afficheur** (`/opt/cadre/slideshow.py`) : Python + Pillow, qui dessine directement dans le framebuffer KMS (`/dev/fb0`), sans X ni navigateur, avec repli sur pygame/SDL2 en KMS/DRM. Il gère l'orientation EXIF, le fondu, le fond flou, la rotation et le planning de veille (extinction du signal HDMI).
+- **Interface web** (`/opt/cadre/web/app.py`) : Flask + waitress sur le port 80. Les photos sont redimensionnées pour l'écran, et leurs métadonnées (GPS compris) sont supprimées à l'envoi. Le HEIC passe par `heif-convert`.
+- **Réseau** : NetworkManager, avec repli en point d'accès et portail captif (`cadre-wifi`), et Avahi pour le nom en `.local`.
+- **Fiabilité** : services systemd redémarrés automatiquement, watchdog matériel, journaux en RAM, écritures atomiques. Racine en lecture seule en option (`LECTURE_SEULE=oui`, via l'overlay officiel de raspi-config).
+
+### Construire soi-même
+
+Sur Linux, en root (sur arm64 natif, ou sur x86_64 avec `qemu-user-static`) :
+
+```
+sudo apt install parted xz-utils e2fsprogs qemu-user-static
+sudo ./build/build-image.sh 0.1.0
+```
+
+L'Action GitHub `.github/workflows/build.yml` fait la même chose à chaque push et publie une Release pour chaque tag `v*`.
+
+Tests hors matériel : `python3 tests/test_cadre.py`.
+
+## État et limites (version de test)
+
+Pas encore fait (lots 4 et 5 du cahier des charges) : mises à jour A/B signées, export ZIP, compte contributeur, SMB/WebDAV, effet Ken Burns, HDMI-CEC.
+
+Les services tournent en root pour simplifier cette première version.

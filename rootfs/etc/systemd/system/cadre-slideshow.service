@@ -1,0 +1,18 @@
+[Unit]
+Description=Cadre photo : diaporama plein écran
+After=cadre-boot.service systemd-user-sessions.service
+Wants=cadre-boot.service
+Conflicts=getty@tty1.service
+
+[Service]
+Type=simple
+EnvironmentFile=-/run/cadre/env
+ExecStart=/usr/bin/python3 /opt/cadre/slideshow.py
+Restart=always
+RestartSec=3
+Nice=-5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

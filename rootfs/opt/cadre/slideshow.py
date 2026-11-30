@@ -1,0 +1,659 @@
+#!/usr/bin/env python3
+"""Afficheur du cadre photo : diaporama plein écran sans serveur graphique.
+
+Deux sorties possibles :
+  - fb  : écriture directe dans /dev/fb0 (émulation fbdev du pilote KMS), par défaut
+  - sdl : pygame/SDL2 en KMS/DRM
+  - file: (tests) enregistre les images composées dans un dossier
+
+Les photos sont lues dans /data/photos/<album>/, les réglages dans
+/data/config/settings.json (relus à chaud), les commandes de l'interface web
+arrivent par /run/cadre/cmd.
+"""
+import argparse
+import datetime
+import json
+import mmap
+import os
+import random
+import socket
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import cadre_common as cc  # noqa: E402
+
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps  # noqa: E402
+
+try:
+    import numpy as np
+except ImportError:  # pragma: no cover
+    np = None
+
+try:
+    RESAMPLE = Image.Resampling.LANCZOS
+    BILINEAR = Image.Resampling.BILINEAR
+except AttributeError:  # Pillow ancien
+    RESAMPLE = Image.LANCZOS
+    BILINEAR = Image.BILINEAR
+
+FONT_PATHS = [
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+]
+
+
+def log(*a):
+    print("[cadre]", *a, flush=True)
+
+
+def font(size, bold=False):
+    paths = FONT_PATHS[::-1] if bold else FONT_PATHS
+    for p in paths:
+        try:
+            return ImageFont.truetype(p, size)
+        except OSError:
+            continue
+    try:
+        return ImageFont.load_default(size)
+    except TypeError:
+        return ImageFont.load_default()
+
+
+# --------------------------------------------------------------------------
+# Sorties d'affichage
+# --------------------------------------------------------------------------
+class FileBackend:
+    """Pour les tests : écrit chaque image affichée dans un dossier."""
+    name = "file"
+
+    def __init__(self, outdir, size=(1920, 1080)):
+        self.outdir = outdir
+        self.size = size
+        self.n = 0
+        os.makedirs(outdir, exist_ok=True)
+
+    def show(self, im):
+        self.n += 1
+        im.save(os.path.join(self.outdir, "frame-%04d.png" % self.n))
+
+    def fade(self, old, new, duration):
+        self.show(new)
+
+    def blank(self, on):
+        pass
+
+    def poll_quit(self):
+        return False
+
+
+class FBBackend:
+    """Écriture directe dans le framebuffer Linux (/dev/fb0)."""
+    name = "fb"
+
+    def __init__(self, dev="/dev/fb0"):
+        sysd = "/sys/class/graphics/" + os.path.basename(dev)
+        w, h = [int(x) for x in open(sysd + "/virtual_size").read().strip().split(",")]
+        self.bpp = int(open(sysd + "/bits_per_pixel").read().strip())
+        try:
+            self.stride = int(open(sysd + "/stride").read().strip())
+        except OSError:
+            self.stride = w * self.bpp // 8
+        if self.bpp not in (16, 24, 32):
+            raise RuntimeError("profondeur framebuffer non gérée : %d" % self.bpp)
+        # virtual_size peut contenir un double tampon : on n'utilise que la 1re page
+        try:
+            mode = open(sysd + "/modes").read().split()[0]  # ex. U:1920x1080p-60
+            mw, mh = mode.split(":")[1].split("p")[0].split("i")[0].split("x")
+            w, h = int(mw), int(mh)
+        except Exception:
+            pass
+        self.size = (w, h)
+        self.blank_path = sysd + "/blank"
+        self.fd = os.open(dev, os.O_RDWR)
+        self.mem = mmap.mmap(self.fd, self.stride * h)
+        self._graphics_mode()
+        log("framebuffer %dx%d %dbpp stride=%d" % (w, h, self.bpp, self.stride))
+
+    def _graphics_mode(self):
+        """Empêche la console texte (curseur, messages) de dessiner par-dessus."""
+        try:
+            import fcntl
+            tty = os.open("/dev/tty1", os.O_RDWR)
+            os.write(tty, b"\033[?25l\033[2J")
+            fcntl.ioctl(tty, 0x4B3A, 0x01)  # KDSETMODE, KD_GRAPHICS
+            self.tty = tty
+        except OSError as e:
+            log("tty1 en mode graphique impossible :", e)
+
+    def _pack(self, im):
+        w, h = self.size
+        if self.bpp == 32:
+            data = im.tobytes("raw", "BGRX")
+        elif self.bpp == 24:
+            data = im.tobytes("raw", "BGR")
+        else:  # RGB565
+            if np is not None:
+                a = np.asarray(im, dtype=np.uint16)
+                v = ((a[..., 0] >> 3) << 11) | ((a[..., 1] >> 2) << 5) | (a[..., 2] >> 3)
+                data = v.astype("<u2").tobytes()
+            else:
+                data = bytearray()
+                for r, g, b in im.getdata():
+                    v = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)
+                    data += bytes((v & 0xFF, v >> 8))
+                data = bytes(data)
+        row = w * self.bpp // 8
+        if row == self.stride:
+            return data
+        pad = b"\0" * (self.stride - row)
+        return b"".join(data[y * row:(y + 1) * row] + pad for y in range(h))
+
+    def show(self, im):
+        if im.size != self.size:
+            im = im.resize(self.size)
+        self.mem.seek(0)
+        self.mem.write(self._pack(im.convert("RGB")))
+
+    def fade(self, old, new, duration):
+        if old is None or duration <= 0:
+            return self.show(new)
+        if np is not None:
+            fa = np.asarray(old, dtype=np.uint16)
+            fb = np.asarray(new, dtype=np.uint16)
+        t0 = time.time()
+        while True:
+            a = (time.time() - t0) / duration
+            if a >= 1:
+                break
+            if np is not None:
+                k = int(a * 256)
+                frame = Image.fromarray(((fa * (256 - k) + fb * k) >> 8).astype(np.uint8), "RGB")
+            else:
+                frame = Image.blend(old, new, a)
+            self.show(frame)
+        self.show(new)
+
+    def blank(self, on):
+        try:
+            with open(self.blank_path, "w") as f:
+                f.write("4" if on else "0")  # FB_BLANK_POWERDOWN → DPMS off
+        except OSError as e:
+            log("mise en veille écran impossible :", e)
+
+    def poll_quit(self):
+        return False
+
+
+class SDLBackend:
+    """pygame / SDL2 en KMS/DRM (sans X ni Wayland)."""
+    name = "sdl"
+
+    def __init__(self, windowed=False):
+        if not windowed:
+            os.environ.setdefault("SDL_VIDEODRIVER", "kmsdrm")
+        import pygame
+        self.pg = pygame
+        pygame.display.init()
+        if windowed:
+            self.screen = pygame.display.set_mode((1280, 720))
+        else:
+            info = pygame.display.Info()
+            self.screen = pygame.display.set_mode((info.current_w, info.current_h),
+                                                  pygame.FULLSCREEN)
+        pygame.mouse.set_visible(False)
+        self.size = self.screen.get_size()
+        log("SDL %s %dx%d" % (pygame.display.get_driver(), *self.size))
+
+    def _surf(self, im):
+        return self.pg.image.frombuffer(im.convert("RGB").tobytes(), im.size, "RGB")
+
+    def show(self, im):
+        self.screen.blit(self._surf(im), (0, 0))
+        self.pg.display.flip()
+
+    def fade(self, old, new, duration):
+        if old is None or duration <= 0:
+            return self.show(new)
+        so, sn = self._surf(old), self._surf(new)
+        t0 = time.time()
+        while True:
+            a = (time.time() - t0) / duration
+            if a >= 1:
+                break
+            self.screen.blit(so, (0, 0))
+            sn.set_alpha(int(a * 255))
+            self.screen.blit(sn, (0, 0))
+            self.pg.display.flip()
+        sn.set_alpha(None)
+        self.show(new)
+
+    def blank(self, on):
+        if on:
+            self.screen.fill((0, 0, 0))
+            self.pg.display.flip()
+
+    def poll_quit(self):
+        for ev in self.pg.event.get():
+            if ev.type == self.pg.QUIT:
+                return True
+        return False
+
+
+def open_backend(choice):
+    errors = []
+    order = {"auto": ["fb", "sdl"], "fb": ["fb", "sdl"], "sdl": ["sdl", "fb"]}.get(choice, ["fb", "sdl"])
+    for b in order:
+        try:
+            if b == "fb":
+                if not os.path.exists("/dev/fb0"):
+                    raise RuntimeError("/dev/fb0 absent")
+                return FBBackend()
+            return SDLBackend()
+        except Exception as e:  # on essaie la sortie suivante
+            errors.append("%s: %s" % (b, e))
+            log("sortie %s indisponible : %s" % (b, e))
+    raise RuntimeError("aucune sortie d'affichage : " + " ; ".join(errors))
+
+
+# --------------------------------------------------------------------------
+# Composition des images
+# --------------------------------------------------------------------------
+def fit_size(src, box, cover):
+    sw, sh = src
+    bw, bh = box
+    r = max(bw / sw, bh / sh) if cover else min(bw / sw, bh / sh)
+    return max(1, round(sw * r)), max(1, round(sh * r))
+
+
+def compose_photo(path, size, s):
+    im = Image.open(path)
+    im.draft("RGB", (size[0] * 2, size[1] * 2))  # décodage JPEG réduit = rapide
+    im = ImageOps.exif_transpose(im).convert("RGB")
+    W, H = size
+    canvas = Image.new("RGB", size, (0, 0, 0))
+    cover = s.get("fit") == "cover"
+    if not cover and s.get("blur_background", True):
+        # fond flou : photo en mode "remplir", réduite, floutée puis agrandie
+        bw, bh = fit_size(im.size, (W // 8 + 1, H // 8 + 1), True)
+        bg = im.resize((bw, bh), BILINEAR).filter(ImageFilter.GaussianBlur(4))
+        bg = bg.resize(fit_size(bg.size, size, True), BILINEAR)
+        bx, by = (bg.width - W) // 2, (bg.height - H) // 2
+        bg = bg.crop((bx, by, bx + W, by + H))
+        bg = Image.eval(bg, lambda v: int(v * 0.6))  # assombri
+        canvas.paste(bg, (0, 0))
+    fw, fh = fit_size(im.size, size, cover)
+    fg = im.resize((fw, fh), RESAMPLE)
+    if cover:
+        x, y = (fw - W) // 2, (fh - H) // 2
+        canvas.paste(fg.crop((x, y, x + W, y + H)), (0, 0))
+    else:
+        canvas.paste(fg, ((W - fw) // 2, (H - fh) // 2))
+    return canvas
+
+
+def draw_overlays(canvas, s, caption=None):
+    if not (s.get("show_clock") or (s.get("show_caption") and caption)):
+        return canvas
+    d = ImageDraw.Draw(canvas)
+    W, H = canvas.size
+    unit = max(14, H // 22)
+    pad = unit // 2
+    if s.get("show_clock"):
+        now = datetime.datetime.now()
+        txt = now.strftime("%H:%M")
+        f = font(int(unit * 1.6), bold=True)
+        d.text((W - pad, H - pad), txt, font=f, fill=(255, 255, 255), anchor="rd",
+               stroke_width=max(1, unit // 12), stroke_fill=(0, 0, 0))
+        jours = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
+        mois = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août",
+                "septembre", "octobre", "novembre", "décembre"]
+        dt = "%s %d %s" % (jours[now.weekday()], now.day, mois[now.month - 1])
+        d.text((W - pad, H - pad - int(unit * 1.9)), dt, font=font(int(unit * 0.7)),
+               fill=(255, 255, 255), anchor="rd", stroke_width=1, stroke_fill=(0, 0, 0))
+    if s.get("show_caption") and caption:
+        d.text((pad, H - pad), caption, font=font(int(unit * 0.8)), fill=(255, 255, 255),
+               anchor="ld", stroke_width=max(1, unit // 14), stroke_fill=(0, 0, 0))
+    return canvas
+
+
+def qr_image(data, px):
+    try:
+        import qrcode
+    except ImportError:
+        return None
+    q = qrcode.QRCode(border=2, box_size=10)
+    q.add_data(data)
+    q.make(fit=True)
+    img = q.make_image(fill_color="black", back_color="white")
+    img = img.get_image() if hasattr(img, "get_image") else getattr(img, "_img", img)
+    img = img.convert("RGB")
+    return img.resize((px, px), Image.NEAREST)
+
+
+def network_info():
+    host = socket.gethostname()
+    ips = []
+    try:
+        out = subprocess.run(["hostname", "-I"], capture_output=True, text=True, timeout=3).stdout
+        ips = [ip for ip in out.split() if ":" not in ip]
+    except Exception:
+        pass
+    return host, ips
+
+
+def compose_welcome(size, s, n_photos=0):
+    W, H = size
+    im = Image.new("RGB", size, (24, 28, 36))
+    d = ImageDraw.Draw(im)
+    unit = max(12, H // 24)
+    host, ips = network_info()
+    ap = os.path.exists(cc.AP_FILE)
+    title = font(int(unit * 1.8), bold=True)
+    body = font(int(unit * 0.95))
+    small = font(int(unit * 0.75))
+    d.text((W // 2, int(H * 0.09)), "Cadre photo", font=title, fill=(255, 255, 255), anchor="mm")
+    qsize = min(int(H * 0.42), int(W * 0.3))
+    lines = []
+    qrs = []
+    if ap:
+        ssid = (cc.read_json(cc.AP_FILE, {}) or {}).get("ssid", "Cadre-Photo-Setup")
+        lines = ["Aucun Wi-Fi connu n'a été trouvé.",
+                 "1. Connectez votre téléphone au Wi-Fi « %s »" % ssid,
+                 "2. Ouvrez http://10.42.0.1 pour choisir le Wi-Fi du cadre"]
+        qrs = [(qr_image("WIFI:T:nopass;S:%s;;" % ssid, qsize), "1. Wi-Fi"),
+               (qr_image("http://10.42.0.1", qsize), "2. Configuration")]
+    elif ips:
+        url = "http://%s.local" % host
+        lines = ["Pour ajouter des photos, ouvrez depuis le même réseau :",
+                 url, "ou http://%s" % ips[0]]
+        qrs = [(qr_image("http://%s" % ips[0], qsize), "Scanner pour ouvrir")]
+    else:
+        lines = ["Recherche du réseau…",
+                 "Branchez un câble Ethernet ou renseignez le Wi-Fi",
+                 "dans le fichier cadre.txt de la carte SD."]
+    if n_photos == 0 and not ap:
+        lines.insert(0, "La galerie est vide.")
+    y = int(H * 0.2)
+    for i, l in enumerate(lines):
+        f = title if (l.startswith("http://") and i == len(lines) - 2 and ips) else body
+        if l.startswith("http://") and f is title:
+            f = font(int(unit * 1.3), bold=True)
+        d.text((W // 2, y), l, font=f, fill=(230, 230, 230), anchor="mm")
+        y += int(unit * 1.6)
+    qrs = [q for q in qrs if q[0] is not None]
+    if qrs:
+        gap = int(W * 0.06)
+        total = len(qrs) * qsize + (len(qrs) - 1) * gap
+        x = (W - total) // 2
+        qy = min(y + unit, H - qsize - int(unit * 3.2))
+        for q, label in qrs:
+            im.paste(q, (x, qy))
+            d.text((x + qsize // 2, qy + qsize + int(unit * 0.8)), label, font=small,
+                   fill=(200, 200, 200), anchor="mm")
+            x += qsize + gap
+    d.text((W // 2, H - int(unit * 0.8)), host, font=small, fill=(120, 130, 140), anchor="mm")
+    return im
+
+
+# --------------------------------------------------------------------------
+# Liste de lecture
+# --------------------------------------------------------------------------
+class Playlist:
+    def __init__(self):
+        self.known = set()
+        self.deck = []
+        self.history = []
+        self.pos = -1  # position dans l'historique (pour "précédente")
+        self.sig = None
+
+    def scan(self, s):
+        albums = cc.list_albums()
+        wanted = [a for a in (s.get("albums") or []) if a in albums] or albums
+        photos = []
+        for a in wanted:
+            photos += [(a, f) for f in cc.list_photos(a)]
+        current = set(photos)
+        sig = (s.get("order"), tuple(wanted))
+        if sig != self.sig:  # changement d'ordre ou d'albums : on repart à zéro
+            self.sig = sig
+            self.known = set()
+            self.deck = []
+        new = [p for p in photos if p not in self.known]
+        self.known = current
+        self.deck = [p for p in self.deck if p in current]
+        self.history = [p for p in self.history if p in current]
+        self.pos = min(self.pos, len(self.history) - 1)
+        if new and self.deck is not None:
+            if s.get("event_mode") and self.history:
+                self.deck = sorted(new, key=self._key(s)) + self.deck
+            elif s.get("order", "random") == "random":
+                for p in new:
+                    self.deck.insert(random.randint(0, len(self.deck)), p)
+            else:
+                self.deck = sorted(set(self.deck) | set(new), key=self._key(s))
+        return len(current)
+
+    @staticmethod
+    def _key(s):
+        if s.get("order") == "name":
+            return lambda p: (p[1].split("_", 1)[-1].lower(), p[0])
+        return lambda p: (p[1], p[0])  # nom = AAAAMMJJ-HHMMSS_… → chronologique
+
+    def next(self, s):
+        if self.pos < len(self.history) - 1:
+            self.pos += 1
+            return self.history[self.pos]
+        if not self.deck:
+            allp = sorted(self.known, key=self._key(s))
+            if not allp:
+                return None
+            if s.get("order", "random") == "random":
+                random.shuffle(allp)
+                # évite de remontrer tout de suite la dernière photo
+                if self.history and len(allp) > 1 and allp[0] == self.history[-1]:
+                    allp.append(allp.pop(0))
+            self.deck = allp
+        p = self.deck.pop(0)
+        self.history.append(p)
+        self.history = self.history[-200:]
+        self.pos = len(self.history) - 1
+        return p
+
+    def prev(self):
+        if self.pos > 0:
+            self.pos -= 1
+            return self.history[self.pos]
+        return self.history[self.pos] if self.history else None
+
+
+# --------------------------------------------------------------------------
+def in_schedule(s, now=None):
+    if not s.get("schedule_enabled"):
+        return True
+    now = now or datetime.datetime.now()
+    try:
+        on = datetime.time(*map(int, s["schedule_on"].split(":")))
+        off = datetime.time(*map(int, s["schedule_off"].split(":")))
+    except Exception:
+        return True
+    t = now.time()
+    if on <= off:
+        return on <= t < off
+    return t >= on or t < off  # plage qui passe minuit
+
+
+def read_cmd():
+    try:
+        with open(cc.CMD_FILE) as f:
+            cmd = f.read().strip()
+        os.unlink(cc.CMD_FILE)
+        return cmd
+    except OSError:
+        return None
+
+
+def logical_size(phys, rot):
+    return (phys[1], phys[0]) if rot in (90, 270) else phys
+
+
+def to_physical(im, rot):
+    if rot == 90:
+        return im.transpose(Image.ROTATE_270)  # cadre tourné d'un quart de tour à droite
+    if rot == 180:
+        return im.transpose(Image.ROTATE_180)
+    if rot == 270:
+        return im.transpose(Image.ROTATE_90)
+    return im
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--backend", default=os.environ.get("CADRE_AFFICHAGE", "auto"))
+    ap.add_argument("--test-output", help="dossier de sortie (tests)")
+    ap.add_argument("--test-size", default="1920x1080")
+    ap.add_argument("--max-frames", type=int, default=0)
+    args = ap.parse_args()
+
+    cc.ensure_dirs()
+    if args.test_output:
+        backend = FileBackend(args.test_output, tuple(map(int, args.test_size.split("x"))))
+    else:
+        backend = open_backend(args.backend)
+    phys = backend.size
+    try:
+        cc.write_json(cc.SCREEN_FILE, {"width": phys[0], "height": phys[1], "backend": backend.name})
+    except OSError:
+        pass
+
+    pl = Playlist()
+    prev_frame = None
+    paused = False
+    blanked = False
+    frames = 0
+    last_scan = 0
+    n = 0
+    settings_mtime = None
+    s = cc.load_settings()
+    current = None
+    show_next = "next"
+
+    while True:
+        # réglages relus à chaud
+        try:
+            m = os.path.getmtime(cc.SETTINGS_FILE)
+        except OSError:
+            m = None
+        if m != settings_mtime:
+            settings_mtime = m
+            s = cc.load_settings()
+            last_scan = 0
+        if time.time() - last_scan > 5:
+            n = pl.scan(s)
+            last_scan = time.time()
+
+        if not in_schedule(s):
+            if not blanked:
+                backend.show(Image.new("RGB", phys))
+                backend.blank(True)
+                blanked = True
+                prev_frame = None
+                log("mise en veille (planning)")
+            time.sleep(5)
+            continue
+        if blanked:
+            backend.blank(False)
+            blanked = False
+            log("réveil (planning)")
+
+        rot = int(s.get("rotation", 0) or 0)
+        size = logical_size(phys, rot)
+        frame = None
+        if n == 0:
+            current = None
+            frame = compose_welcome(size, s, 0)
+        else:
+            for _ in range(min(n, 20)):  # on saute les photos illisibles
+                p = pl.prev() if show_next == "prev" else pl.next(s)
+                if p is None:
+                    break
+                path = os.path.join(cc.PHOTOS_DIR, p[0], p[1])
+                try:
+                    frame = compose_photo(path, size, s)
+                    frame = draw_overlays(frame, s, cc.caption_from_name(p[1]))
+                    current = p
+                    break
+                except Exception as e:
+                    log("photo ignorée %s : %s" % (path, e))
+                    bad = cc.read_json(os.path.join(cc.RUN_DIR, "errors.json"), {}) or {}
+                    bad["%s/%s" % p] = str(e)[:200]
+                    try:
+                        cc.write_json(os.path.join(cc.RUN_DIR, "errors.json"), bad)
+                    except OSError:
+                        pass
+                    show_next = "next"
+            if frame is None:
+                frame = compose_welcome(size, s, 0)
+        show_next = "next"
+        frame = to_physical(frame, rot)
+        if s.get("transition") == "fade" and prev_frame is not None and prev_frame.size == frame.size:
+            backend.fade(prev_frame, frame, 1.0)
+        else:
+            backend.show(frame)
+        prev_frame = frame
+        try:
+            cc.write_json(cc.CURRENT_FILE, {
+                "album": current[0] if current else None,
+                "photo": current[1] if current else None,
+                "paused": paused, "since": time.time(), "count": n,
+                "interval": s.get("interval"),
+            })
+        except OSError:
+            pass
+        frames += 1
+        if args.max_frames and frames >= args.max_frames:
+            return
+
+        # attente, en surveillant les commandes et les nouveautés
+        interval = max(5, min(86400, int(s.get("interval", 15) or 15)))
+        if n == 0:
+            interval = 10  # écran d'accueil : on revérifie souvent (nouvelles photos, IP)
+        t_end = time.time() + interval
+        while True:
+            if backend.poll_quit():
+                return
+            cmd = read_cmd()
+            if cmd == "next":
+                break
+            if cmd == "prev":
+                show_next = "prev"
+                break
+            if cmd in ("pause", "resume", "toggle"):
+                paused = (cmd == "pause") or (cmd == "toggle" and not paused)
+                if current:
+                    cc.write_json(cc.CURRENT_FILE, {
+                        "album": current[0], "photo": current[1], "paused": paused,
+                        "since": time.time(), "count": n, "interval": s.get("interval")})
+            if cmd == "reload":
+                last_scan = 0
+                if current and not os.path.exists(os.path.join(cc.PHOTOS_DIR, *current)):
+                    break  # la photo affichée a été supprimée / masquée
+                if n == 0:
+                    break
+            if os.path.exists(cc.SETTINGS_FILE) and os.path.getmtime(cc.SETTINGS_FILE) != settings_mtime:
+                break  # réglage modifié : effet immédiat
+            if n == 0 and time.time() - last_scan > 5:
+                last_scan = time.time()
+                n = pl.scan(s)
+                if n > 0:
+                    break
+            if not paused and time.time() >= t_end:
+                break
+            if not in_schedule(s):
+                break
+            time.sleep(0.25)
+
+
+if __name__ == "__main__":
+    main()

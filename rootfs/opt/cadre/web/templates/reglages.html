@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Affichage{% endblock %}
+{% block body %}
+{% set iv = s.interval %}
+{% if iv % 3600 == 0 %}{% set unit, val = 3600, iv // 3600 %}{% elif iv % 60 == 0 %}{% set unit, val = 60, iv // 60 %}{% else %}{% set unit, val = 1, iv %}{% endif %}
+<form method="post" class="card settings">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <h1>Affichage</h1>
+  <label>Durée par photo
+    <span class="row"><input type="number" name="interval" min="1" max="86400" value="{{ val }}" style="width:6em">
+    <select name="interval_unit"><option value="1" {{ 'selected' if unit == 1 }}>secondes</option><option value="60" {{ 'selected' if unit == 60 }}>minutes</option><option value="3600" {{ 'selected' if unit == 3600 }}>heures</option></select></span>
+  </label>
+  <label>Ordre
+    <select name="order">
+      <option value="random" {{ 'selected' if s.order == 'random' }}>Aléatoire (sans répétition)</option>
+      <option value="date" {{ 'selected' if s.order == 'date' }}>Chronologique (date de prise de vue)</option>
+      <option value="name" {{ 'selected' if s.order == 'name' }}>Par nom</option>
+    </select>
+  </label>
+  <label>Transition
+    <select name="transition">
+      <option value="fade" {{ 'selected' if s.transition == 'fade' }}>Fondu enchaîné</option>
+      <option value="none" {{ 'selected' if s.transition == 'none' }}>Aucune</option>
+    </select>
+  </label>
+  <label>Cadrage
+    <select name="fit">
+      <option value="contain" {{ 'selected' if s.fit == 'contain' }}>Ajuster (photo entière)</option>
+      <option value="cover" {{ 'selected' if s.fit == 'cover' }}>Remplir l'écran (rognage)</option>
+    </select>
+  </label>
+  <label class="check"><input type="checkbox" name="blur_background" {{ 'checked' if s.blur_background }}> Fond flou pour combler les bandes</label>
+  <label>Rotation de l'écran
+    <select name="rotation">{% for r in [0, 90, 180, 270] %}<option value="{{ r }}" {{ 'selected' if s.rotation == r }}>{{ r }}°</option>{% endfor %}</select>
+  </label>
+  <fieldset>
+    <legend>Albums diffusés (aucun coché = tous)</legend>
+    {% for a in albums %}<label class="check"><input type="checkbox" name="albums" value="{{ a }}" {{ 'checked' if a in s.albums }}> {{ a }}</label>{% endfor %}
+  </fieldset>
+  <label class="check"><input type="checkbox" name="show_clock" {{ 'checked' if s.show_clock }}> Afficher l'heure et la date</label>
+  <label class="check"><input type="checkbox" name="show_caption" {{ 'checked' if s.show_caption }}> Afficher la date de la photo</label>
+  <label class="check"><input type="checkbox" name="event_mode" {{ 'checked' if s.event_mode }}> Mode événement (nouvelles photos en priorité)</label>
+  <fieldset>
+    <legend>Mise en veille</legend>
+    <label class="check"><input type="checkbox" name="schedule_enabled" {{ 'checked' if s.schedule_enabled }}> Éteindre l'écran la nuit</label>
+    <span class="row">Allumé de <input type="time" name="schedule_on" value="{{ s.schedule_on }}"> à <input type="time" name="schedule_off" value="{{ s.schedule_off }}"></span>
+  </fieldset>
+  <button class="primary">Enregistrer</button>
+</form>
+{% endblock %}

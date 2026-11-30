@@ -1,0 +1,42 @@
+# ============================================================
+#  Cadre photo : préconfiguration
+#  Ce fichier se modifie depuis n'importe quel ordinateur
+#  (Bloc-notes, TextEdit…) après avoir flashé la carte SD.
+#  Retirez le # devant une ligne pour l'activer.
+#  Il est relu à chaque démarrage.
+# ============================================================
+
+# --- Wi-Fi -------------------------------------------------
+# Nom exact du réseau (respectez majuscules et espaces) :
+#WIFI_NOM=MaBox-1234
+#WIFI_MOT_DE_PASSE=motdepasse-du-wifi
+# Pays (règlementation radio), FR par défaut :
+#WIFI_PAYS=FR
+
+# Sans Wi-Fi renseigné ni câble Ethernet, le cadre ouvre au bout
+# d'une minute un Wi-Fi de configuration « Cadre-Photo-Setup » :
+# un QR code s'affiche alors à l'écran.
+
+# --- Nom du cadre ------------------------------------------
+# L'interface web sera sur http://<nom>.local
+# Par défaut : cadre-XXXX (XXXX = fin du numéro de série du Pi)
+#NOM_CADRE=cadre-salon
+
+# --- Fuseau horaire (Europe/Paris par défaut) ---------------
+#FUSEAU_HORAIRE=Europe/Paris
+
+# --- Avancé ------------------------------------------------
+# Accès SSH pour le dépannage (utilisateur : cadre)
+#SSH=oui
+#SSH_MOT_DE_PASSE=choisissez-un-mot-de-passe
+
+# Racine du système en lecture seule (protège des coupures de
+# courant). Le cadre redémarre une fois pour l'activer.
+#LECTURE_SEULE=oui
+
+# Sortie d'affichage : auto (défaut), fb ou sdl
+#AFFICHAGE=auto
+
+# Réinitialisation : créez sur cette partition un fichier vide
+# nommé « reset » (mot de passe et réglages effacés, photos
+# conservées) ; écrivez « photos » dedans pour tout effacer.

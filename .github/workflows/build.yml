@@ -1,0 +1,71 @@
+name: Construire l'image
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+    # la documentation seule ne relance pas la construction de l'image
+    paths-ignore: ["docs/**", "**/*.md"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install flask pillow qrcode numpy
+      - run: python tests/test_cadre.py
+
+  image:
+    needs: tests
+    if: github.event_name != 'pull_request'
+    # runner arm64 natif (gratuit pour les dépôts publics) ; sinon x86 + émulation qemu
+    runs-on: ${{ github.event.repository.private && 'ubuntu-latest' || 'ubuntu-24.04-arm' }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Outils
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y parted xz-utils e2fsprogs dosfstools
+      # runner x86 : émulation arm64 (qemu statique, drapeau F : fonctionne dans le chroot)
+      - name: Émulation arm64
+        if: runner.arch != 'ARM64'
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+      - name: Vérification binfmt
+        if: runner.arch != 'ARM64'
+        run: cat /proc/sys/fs/binfmt_misc/qemu-aarch64
+      - name: Version
+        id: v
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then V="${GITHUB_REF_NAME}"; else V="$(date +%Y%m%d)-${GITHUB_SHA::7}"; fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+      - name: Construction
+        run: sudo ./build/build-image.sh "${{ steps.v.outputs.version }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cadre-photo-os-${{ steps.v.outputs.version }}
+          path: deploy/*
+          compression-level: 0
+          retention-days: 30
+      - name: Publication en Release
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.v.outputs.version }}
+        run: |
+          # tag v* poussé : release de ce nom ; sinon pré-version créée sur ce commit
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then TAG="$GITHUB_REF_NAME"; else TAG="test-$V"; fi
+          gh release create "$TAG" deploy/* --prerelease --target "$GITHUB_SHA" \
+            --title "Cadre photo $TAG" \
+            --notes "Image pour Raspberry Pi 3 / 4 / 5 / Zero 2 W (arm64), branche ${GITHUB_REF_NAME}. Téléchargez le fichier .img.xz puis suivez le README pour flasher et tester." \
+          || gh release upload "$TAG" deploy/* --clobber

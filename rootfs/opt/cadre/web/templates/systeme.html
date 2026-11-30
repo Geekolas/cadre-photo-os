@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}Système{% endblock %}
+{% block body %}
+<section class="card">
+  <h1>Système</h1>
+  <p>{{ n }} photos · {{ free|go }} libres sur {{ total|go }}</p>
+  <p class="muted">Adresse : http://{{ hostname }}.local {% for ip in ips %}· http://{{ ip }} {% endfor %}
+  {% if screen.width %}<br>Écran : {{ screen.width }}×{{ screen.height }} ({{ screen.backend }}){% endif %}</p>
+</section>
+
+<section class="card">
+  <h2>Wi-Fi</h2>
+  {% if ap_mode %}<p class="flash">Le cadre est en mode configuration. Choisissez votre réseau : le cadre va s'y connecter et votre téléphone sera déconnecté. Reconnectez-vous ensuite à votre Wi-Fi habituel et ouvrez l'adresse affichée sur l'écran du cadre.</p>{% endif %}
+  <p>Réseau actuel : <b>{{ wifi or 'aucun' }}</b></p>
+  <label>Réseau
+    <select id="ssid">{% for n in nets %}<option value="{{ n.ssid }}">{{ n.ssid }} ({{ n.signal }} %{{ ', protégé' if n.security }})</option>{% endfor %}<option value="__autre">Autre (réseau masqué)…</option></select>
+  </label>
+  <label>Mot de passe <input type="password" id="wpass" autocomplete="off"></label>
+  <button class="primary" onclick="wifi()">Se connecter</button>
+</section>
+
+<section class="card">
+  <h2>Nom du cadre</h2>
+  <span class="row"><input id="hname" value="{{ hostname }}"> <button onclick="hname()">Renommer</button></span>
+  <p class="muted">L'adresse deviendra http://nom.local</p>
+  <h2>Fuseau horaire</h2>
+  <span class="row"><input id="tz" value="{{ tz }}"> <button onclick="tz()">Appliquer</button></span>
+  <h2>Mot de passe administrateur</h2>
+  <span class="row"><input type="password" id="np" autocomplete="new-password"> <button onclick="pw()">Changer</button></span>
+</section>
+
+{% if errors %}
+<section class="card">
+  <h2>Photos ignorées par l'afficheur</h2>
+  <ul>{% for k, v in errors.items() %}<li>{{ k }} : {{ v }}</li>{% endfor %}</ul>
+</section>
+{% endif %}
+
+<section class="card row">
+  <button onclick="sys('reboot')">Redémarrer</button>
+  <button class="danger" onclick="sys('poweroff')">Éteindre</button>
+  <a href="/deconnexion">Se déconnecter</a>
+</section>
+{% endblock %}
+{% block scripts %}
+<script>
+async function wifi() {
+  let ssid = document.getElementById("ssid").value;
+  if (ssid === "__autre") ssid = prompt("Nom exact du réseau (SSID)");
+  if (!ssid) return;
+  await api("/api/system", {action: "wifi", ssid, password: document.getElementById("wpass").value});
+  alert("Connexion en cours. Si elle réussit, l'adresse du cadre s'affiche sur son écran ; sinon il repasse en mode configuration dans une minute environ.");
+}
+async function hname() { const j = await api("/api/system", {action: "hostname", name: document.getElementById("hname").value}); alert("Nouveau nom : " + j.name + ".local"); }
+async function tz() { await api("/api/system", {action: "timezone", tz: document.getElementById("tz").value}); alert("Fuseau horaire appliqué."); }
+async function pw() { await api("/api/system", {action: "password", password: document.getElementById("np").value}); alert("Mot de passe changé."); }
+async function sys(a) { if (confirm(a === "reboot" ? "Redémarrer le cadre ?" : "Éteindre le cadre ? Il faudra le débrancher puis le rebrancher pour le rallumer.")) { await api("/api/system", {action: a}); alert("C'est parti."); } }
+</script>
+{% endblock %}
