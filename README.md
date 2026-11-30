@@ -4,6 +4,8 @@ Une image à flasher sur une carte microSD pour transformer un Raspberry Pi en c
 
 Modèles visés : Raspberry Pi 3 B / B+ (Full HD maximum), Pi 4, Pi 5, Pi Zero 2 W. Le Pi 1, le Pi 2 et le Zero premier modèle ne sont pas pris en charge.
 
+> **Première installation ?** Suivez le [mode d'emploi pas à pas pour débutant](docs/INSTALLATION.md).
+
 ## Guide rapide
 
 ### 1. Récupérer l'image

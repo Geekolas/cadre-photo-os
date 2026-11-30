@@ -4,6 +4,8 @@ on:
   push:
     branches: ["**"]
     tags: ["v*"]
+    # la documentation seule ne relance pas la construction de l'image
+    paths-ignore: ["docs/**", "**/*.md"]
   pull_request:
   workflow_dispatch:
 
