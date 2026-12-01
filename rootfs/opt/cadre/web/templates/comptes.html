@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Comptes{% endblock %}
+{% block body %}
+<section class="card">
+  <h1>{{ 'Comptes' if me.admin else 'Mon compte' }}</h1>
+  <p>Connecté en tant que <b>{{ me.name }}</b> ({{ 'administrateur' if me.admin else 'membre' }}).</p>
+  <h2>Changer mon mot de passe</h2>
+  <span class="row"><input type="password" id="np" minlength="6" autocomplete="new-password" placeholder="Nouveau mot de passe"> <button onclick="pw()">Changer</button></span>
+  <p class="small"><a href="/deconnexion">Se déconnecter</a></p>
+</section>
+
+{% if me.admin %}
+<section class="card">
+  <h2>Membres du cadre</h2>
+  <p class="muted">Un <b>membre</b> peut ajouter des photos et supprimer ou déplacer celles qu'il a ajoutées. Un <b>administrateur</b> peut tout faire : réglages, Wi-Fi, comptes et toutes les photos.</p>
+  <table class="users">
+    {% for u in users %}
+    <tr>
+      <td><b>{{ u.name }}</b>{% if u.key == me.key %} <span class="muted">(vous)</span>{% endif %}
+        <span class="tag">{{ 'administrateur' if u.role == 'admin' else 'membre' }}</span> <small class="muted">{{ u.n }} photo{{ 's' if u.n > 1 }}</small>
+        <div class="row small">
+          <button onclick="reset({{ u.name|tojson }})">Mot de passe</button>
+          <button onclick="role({{ u.name|tojson }}, {{ ('membre' if u.role == 'admin' else 'admin')|tojson }})">{{ 'Rendre membre' if u.role == 'admin' else 'Rendre admin' }}</button>
+          {% if u.key != me.key %}<button class="danger" onclick="del({{ u.name|tojson }})">Supprimer</button>{% endif %}
+        </div>
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+</section>
+
+<section class="card">
+  <h2>Ajouter un compte</h2>
+  <label>Nom <input id="nn" maxlength="30" autocapitalize="words" placeholder="Par exemple : Mamie"></label>
+  <label>Mot de passe <input id="npw" type="text" minlength="6" autocomplete="off"></label>
+  <label>Rôle <select id="nr"><option value="membre">Membre : ajoute des photos</option><option value="admin">Administrateur : tous les droits</option></select></label>
+  <button class="primary" onclick="add()">Créer le compte</button>
+  <p class="muted small">Transmettez le nom, le mot de passe et l'adresse http://{{ hostname }}.local à la personne. Elle pourra changer son mot de passe ensuite.</p>
+</section>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script>
+async function pw() { await api("/api/users", {action: "password", password: document.getElementById("np").value}); document.getElementById("np").value = ""; alert("Mot de passe changé."); }
+{% if me.admin %}
+async function add() {
+  await api("/api/users", {action: "add", name: document.getElementById("nn").value, password: document.getElementById("npw").value, role: document.getElementById("nr").value});
+  location.reload();
+}
+async function reset(name) { const p = prompt("Nouveau mot de passe pour " + name + " (6 caractères minimum)"); if (p) { await api("/api/users", {action: "password", name, password: p}); alert("Mot de passe changé."); } }
+async function role(name, r) { await api("/api/users", {action: "role", name, role: r}); location.reload(); }
+async function del(name) { if (confirm("Supprimer le compte de " + name + " ? Ses photos restent sur le cadre.")) { await api("/api/users", {action: "delete", name}); location.reload(); } }
+{% endif %}
+</script>
+{% endblock %}

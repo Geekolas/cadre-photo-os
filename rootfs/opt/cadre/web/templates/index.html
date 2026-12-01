@@ -9,7 +9,7 @@
       <button onclick="ctl('prev')" title="Précédente">⏮</button>
       <button onclick="ctl('toggle')" id="pp" title="Pause / lecture">⏸</button>
       <button onclick="ctl('next')" title="Suivante">⏭</button>
-      <button onclick="if(confirm('Masquer cette photo ? Elle ne sera plus diffusée.'))ctl('hide')" class="danger">Masquer</button>
+      {% if me.admin %}<button onclick="if(confirm('Masquer cette photo ? Elle ne sera plus diffusée.'))ctl('hide')" class="danger">Masquer</button>{% endif %}
     </div>
   </div>
 </section>
@@ -21,11 +21,13 @@
     {% endfor %}
     <button class="chip" onclick="newAlbum()">+ Album</button>
   </div>
+  {% if me.admin %}
   <div class="row small">
     <button onclick="renameAlbum()">Renommer « {{ album }} »</button>
     <button class="danger" onclick="delAlbum()">Supprimer l'album</button>
     <a href="/reglages">Albums diffusés : {{ diffuses|join(', ') if diffuses else 'tous' }}</a>
   </div>
+  {% endif %}
 </section>
 
 <section class="card">
@@ -41,7 +43,7 @@
 <section class="card">
   <div class="row">
     <h2 style="flex:1">{{ photos|length }} photo{{ 's' if photos|length > 1 }}</h2>
-    <button onclick="selAll()">Tout sélectionner</button>
+    <button onclick="selAll()">{{ 'Tout sélectionner' if me.admin else 'Sélectionner mes photos' }}</button>
   </div>
   <div class="row small" id="selbar" hidden>
     <span id="selcount"></span>
@@ -50,9 +52,9 @@
   </div>
   <div class="grid">
     {% for p in photos %}
-    <figure data-name="{{ p }}" onclick="toggleSel(this)">
+    <figure data-name="{{ p }}" class="{{ 'mine' if by[p].mine else 'locked' }}" {% if by[p].mine %}onclick="toggleSel(this)"{% endif %}>
       <img loading="lazy" src="/vignette/{{ album|urlencode }}/{{ p|urlencode }}" alt="">
-      <figcaption>{{ p|caption }}</figcaption>
+      <figcaption>{{ p|caption }}{% if by[p].name %} · {{ by[p].name }}{% endif %}</figcaption>
     </figure>
     {% else %}
     <p class="muted">Aucune photo dans cet album pour l'instant.</p>
@@ -88,7 +90,7 @@ async function delAlbum() { if (confirm("Supprimer l'album « " + ALBUM + " » e
 function selected() { return [...document.querySelectorAll("figure.sel")].map(f => f.dataset.name); }
 function updSel() { const n = selected().length; document.getElementById("selbar").hidden = !n; document.getElementById("selcount").textContent = n + " sélectionnée(s)"; }
 function toggleSel(f) { f.classList.toggle("sel"); updSel(); }
-function selAll() { const figs = document.querySelectorAll("figure"); const all = [...figs].every(f => f.classList.contains("sel")); figs.forEach(f => f.classList.toggle("sel", !all)); updSel(); }
+function selAll() { const figs = document.querySelectorAll("figure.mine"); const all = [...figs].every(f => f.classList.contains("sel")); figs.forEach(f => f.classList.toggle("sel", !all)); updSel(); }
 async function bulk(action, target) {
   const names = selected(); if (!names.length) return;
   if (action === "delete" && !confirm("Supprimer " + names.length + " photo(s) ?")) return;

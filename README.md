@@ -44,21 +44,22 @@ Insérez la carte, branchez l'écran HDMI, puis l'alimentation. Le premier déma
 
 L'écran affiche ensuite un accueil avec l'adresse du cadre, par exemple `http://cadre-4f2a.local`, son adresse IP et un QR code.
 
-**Sans réseau** : au bout d'une minute environ, le cadre ouvre un Wi-Fi **Cadre-Photo-Setup** et l'écran affiche deux QR codes. Le premier connecte votre téléphone à ce Wi-Fi, le second ouvre la page `http://10.42.0.1` où vous choisissez votre box. Il faut d'abord créer le mot de passe administrateur.
+**Sans réseau** : au bout d'une minute environ, le cadre ouvre un Wi-Fi **Cadre-Photo-Setup** et l'écran affiche deux QR codes. Le premier connecte votre téléphone à ce Wi-Fi, le second ouvre la page `http://10.42.0.1` où vous choisissez votre box. Il faut d'abord créer le compte administrateur.
 
 ### 5. Ajouter des photos
 
-Ouvrez l'adresse affichée depuis un appareil connecté au même réseau. À la première visite, choisissez le mot de passe administrateur. Ensuite :
+Ouvrez l'adresse affichée depuis un appareil connecté au même réseau. À la première visite, créez le compte administrateur (un nom et un mot de passe). Ensuite :
 
 - **Photos** : créer des albums, envoyer des photos (sélection multiple, glisser-déposer), supprimer, déplacer, et piloter la photo en cours (précédente, pause, suivante, masquer).
 - **Affichage** : durée par photo, ordre, fondu, cadrage, fond flou, rotation, albums diffusés, heure à l'écran, mise en veille la nuit, mode événement.
-- **Système** : Wi-Fi, nom, fuseau horaire, mot de passe, redémarrer, éteindre.
+- **Système** : Wi-Fi, nom, fuseau horaire, redémarrer, éteindre.
+- **Comptes** : un compte par membre de la famille. Un **membre** ajoute des photos et peut supprimer ou déplacer celles qu'il a ajoutées ; il ne voit ni l'affichage ni le système. Un **administrateur** a tous les droits. Chaque vignette indique qui a ajouté la photo.
 
 Une photo ajoutée apparaît dans le diaporama en quelques secondes.
 
 ### Réinitialisation
 
-Créez un fichier vide nommé `reset` sur la partition bootfs : au démarrage suivant, le mot de passe et les réglages sont effacés, mais les photos sont conservées. Si vous écrivez `photos` dans ce fichier, tout est effacé.
+Créez un fichier vide nommé `reset` sur la partition bootfs : au démarrage suivant, les comptes et les réglages sont effacés, mais les photos sont conservées. Si vous écrivez `photos` dans ce fichier, tout est effacé.
 
 ## Dépannage
 

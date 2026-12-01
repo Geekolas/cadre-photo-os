@@ -90,7 +90,7 @@ def test_web():
     c = webapp.app.test_client()
     r = c.get("/")
     assert r.status_code == 302 and "premier-demarrage" in r.location
-    r = c.post("/premier-demarrage", data={"p1": "secret1", "p2": "secret1"})
+    r = c.post("/premier-demarrage", data={"name": "Nicolas", "p1": "secret1", "p2": "secret1"})
     assert r.status_code == 302
     c.get("/")
     with c.session_transaction() as sess:
@@ -137,9 +137,85 @@ def test_web():
     os.unlink(cc.AP_FILE)
     c.get("/deconnexion")
     assert c.get("/").status_code == 302
-    r = c.post("/connexion", data={"p": "secret1"})
+    r = c.post("/connexion", data={"p": "secret1"})  # un seul compte : nom facultatif
     assert r.status_code == 302
     print("ok web")
+
+
+def test_users():
+    import app as webapp
+    shutil.rmtree(cc.CONFIG_DIR, ignore_errors=True)
+    os.makedirs(cc.CONFIG_DIR)
+    # ancien format (un seul mot de passe) : devient le compte « admin »
+    cc.write_json(webapp.AUTH_FILE, {"admin": webapp.generate_password_hash("ancien1")})
+    a = webapp.app.test_client()
+    assert a.post("/connexion", data={"name": "admin", "p": "ancien1"}).status_code == 302
+    a.get("/")
+    with a.session_transaction() as sess:
+        HA = {"X-Csrf": sess["csrf"]}
+    r = a.post("/api/users", json={"action": "add", "name": "Mamie", "password": "court"}, headers=HA)
+    assert r.status_code == 400
+    r = a.post("/api/users", json={"action": "add", "name": " Mamie ", "password": "mamie123"}, headers=HA)
+    assert r.status_code == 200, r.data
+    assert a.post("/api/users", json={"action": "add", "name": "mamie", "password": "xxxxxx"},
+                  headers=HA).status_code == 400
+    assert a.get("/comptes").status_code == 200
+    a.post("/api/albums", json={"action": "create", "name": "Famille"}, headers=HA)
+    r = a.post("/api/upload", data={"album": "Famille", "photos": (jpeg(80, 60, (9, 9, 9)), "admin.jpg")},
+               headers=HA, content_type="multipart/form-data")
+    pa = r.get_json()["ok"][0]
+
+    # membre : nom insensible à la casse, plusieurs comptes => nom obligatoire
+    m = webapp.app.test_client()
+    assert m.post("/connexion", data={"p": "mamie123"}).status_code == 200
+    assert m.post("/connexion", data={"name": "MAMIE", "p": "mamie123"}).status_code == 302
+    m.get("/")
+    with m.session_transaction() as sess:
+        HM = {"X-Csrf": sess["csrf"]}
+    for page in ("/reglages", "/systeme"):
+        assert m.get(page).status_code == 302
+    assert m.get("/comptes").status_code == 200
+    assert m.post("/api/system", json={"action": "reboot"}, headers=HM).status_code == 403
+    assert m.post("/api/control", json={"cmd": "hide"}, headers=HM).status_code == 403
+    assert m.post("/api/control", json={"cmd": "next"}, headers=HM).status_code == 200
+    assert m.post("/api/albums", json={"action": "delete", "name": "Famille"}, headers=HM).status_code == 403
+    assert m.post("/api/users", json={"action": "add", "name": "X", "password": "xxxxxx"}, headers=HM).status_code == 403
+    assert m.post("/api/users", json={"action": "password", "name": "admin", "password": "pirate"},
+                  headers=HM).status_code == 403
+    r = m.post("/api/upload", data={"album": "Famille", "photos": (jpeg(80, 60, (1, 2, 3)), "mamie.jpg")},
+               headers=HM, content_type="multipart/form-data")
+    pm = r.get_json()["ok"][0]
+    assert webapp.owners()["Famille/" + pm] == "mamie"
+    html = m.get("/?album=Famille").get_data(as_text=True)
+    assert "· Mamie" in html and "· admin" in html
+    # un membre ne touche pas aux photos des autres
+    r = m.post("/api/photos", json={"action": "delete", "album": "Famille", "names": [pa, pm]}, headers=HM)
+    assert r.get_json()["done"] == 1
+    assert os.path.exists(os.path.join(cc.PHOTOS_DIR, "Famille", pa))
+    assert "Famille/" + pm not in webapp.owners()
+    # déplacement : le propriétaire suit la photo
+    r = m.post("/api/upload", data={"album": "Famille", "photos": (jpeg(80, 60, (4, 5, 6)), "deux.jpg")},
+               headers=HM, content_type="multipart/form-data")
+    p2 = r.get_json()["ok"][0]
+    assert m.post("/api/albums", json={"action": "create", "name": "Noël"}, headers=HM).status_code == 200
+    m.post("/api/photos", json={"action": "move", "album": "Famille", "names": [p2], "target": "Noël"}, headers=HM)
+    assert webapp.owners()["Noël/" + p2] == "mamie"
+    a.post("/api/albums", json={"action": "rename", "name": "Noël", "new": "Noël 2026"}, headers=HA)
+    assert webapp.owners()["Noël 2026/" + p2] == "mamie"
+    # changer son mot de passe garde sa session ; la réinitialisation par l'admin la ferme
+    assert m.post("/api/users", json={"action": "password", "password": "neuf123"}, headers=HM).status_code == 200
+    assert m.get("/comptes").status_code == 200
+    assert a.post("/api/users", json={"action": "password", "name": "Mamie", "password": "autre12"},
+                  headers=HA).status_code == 200
+    assert m.get("/comptes").status_code == 302
+    # au moins un administrateur ; suppression d'un compte
+    assert a.post("/api/users", json={"action": "role", "name": "admin", "role": "membre"},
+                  headers=HA).status_code == 400
+    assert a.post("/api/users", json={"action": "role", "name": "Mamie", "role": "admin"},
+                  headers=HA).status_code == 200
+    assert a.post("/api/users", json={"action": "delete", "name": "Mamie"}, headers=HA).status_code == 200
+    assert list(webapp.load_users()) == ["admin"]
+    print("ok comptes")
 
 
 def test_boot_conf():
@@ -157,6 +233,7 @@ if __name__ == "__main__":
         test_playlist()
         test_slideshow_run()
         test_web()
+        test_users()
     finally:
         shutil.rmtree(TMP, ignore_errors=True)
     print("TOUS LES TESTS PASSENT")

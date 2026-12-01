@@ -25,8 +25,8 @@
   <p class="muted">L'adresse deviendra http://nom.local</p>
   <h2>Fuseau horaire</h2>
   <span class="row"><input id="tz" value="{{ tz }}"> <button onclick="tz()">Appliquer</button></span>
-  <h2>Mot de passe administrateur</h2>
-  <span class="row"><input type="password" id="np" autocomplete="new-password"> <button onclick="pw()">Changer</button></span>
+  <h2>Comptes et mots de passe</h2>
+  <p><a href="/comptes">Gérer les comptes de la famille</a></p>
 </section>
 
 {% if errors %}
@@ -53,7 +53,6 @@ async function wifi() {
 }
 async function hname() { const j = await api("/api/system", {action: "hostname", name: document.getElementById("hname").value}); alert("Nouveau nom : " + j.name + ".local"); }
 async function tz() { await api("/api/system", {action: "timezone", tz: document.getElementById("tz").value}); alert("Fuseau horaire appliqué."); }
-async function pw() { await api("/api/system", {action: "password", password: document.getElementById("np").value}); alert("Mot de passe changé."); }
 async function sys(a) { if (confirm(a === "reboot" ? "Redémarrer le cadre ?" : "Éteindre le cadre ? Il faudra le débrancher puis le rebrancher pour le rallumer.")) { await api("/api/system", {action: a}); alert("C'est parti."); } }
 </script>
 {% endblock %}
