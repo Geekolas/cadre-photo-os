@@ -8,6 +8,11 @@ on:
     paths-ignore: ["docs/**", "**/*.md"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Numéro de version à publier en release (ex. v2026.12.01). Vide = pré-version de test."
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -46,8 +51,14 @@ jobs:
         run: cat /proc/sys/fs/binfmt_misc/qemu-aarch64
       - name: Version
         id: v
+        env:
+          VERSION_IN: ${{ github.event.inputs.version }}
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then V="${GITHUB_REF_NAME}"; else V="$(date +%Y%m%d)-${GITHUB_SHA::7}"; fi
+          # l'heure dans le nom : GitHub trie les releases par nom de tag, donc chronologiquement
+          if [[ -n "$VERSION_IN" ]]; then V="$VERSION_IN"
+          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then V="${GITHUB_REF_NAME}"
+          else V="$(TZ=Europe/Paris date +%Y%m%d-%H%M)-${GITHUB_SHA::7}"; fi
+          if [[ -n "$V" && ! "$V" =~ ^[A-Za-z0-9._-]+$ ]]; then echo "version invalide : $V"; exit 1; fi
           echo "version=$V" >> "$GITHUB_OUTPUT"
       - name: Construction
         run: sudo ./build/build-image.sh "${{ steps.v.outputs.version }}"
@@ -62,10 +73,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           V: ${{ steps.v.outputs.version }}
+          VERSION_IN: ${{ github.event.inputs.version }}
         run: |
-          # tag v* poussé : release de ce nom ; sinon pré-version créée sur ce commit
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then TAG="$GITHUB_REF_NAME"; else TAG="test-$V"; fi
-          gh release create "$TAG" deploy/* --prerelease --target "$GITHUB_SHA" \
-            --title "Cadre photo $TAG" \
-            --notes "Image pour Raspberry Pi 3 / 4 / 5 / Zero 2 W (arm64), branche ${GITHUB_REF_NAME}. Téléchargez le fichier .img.xz puis suivez le README pour flasher et tester." \
-          || gh release upload "$TAG" deploy/* --clobber
+          # version saisie (bouton « Run workflow ») ou tag v* poussé : vraie release, marquée
+          # « Latest » ; sinon pré-version de test créée sur ce commit
+          if [[ "$GITHUB_REF" == refs/tags/v* || -n "$VERSION_IN" ]]; then
+            TAG="$V"
+            gh release create "$TAG" deploy/* --latest --target "$GITHUB_SHA" --generate-notes \
+              --title "Cadre photo $TAG" \
+              --notes "Image pour Raspberry Pi 3 / 4 / 5 / Zero 2 W (arm64). Téléchargez le fichier .img.xz puis suivez le README pour flasher." \
+            || gh release upload "$TAG" deploy/* --clobber
+          else
+            TAG="test-$V"
+            gh release create "$TAG" deploy/* --prerelease --target "$GITHUB_SHA" \
+              --title "Cadre photo $TAG" \
+              --notes "Image pour Raspberry Pi 3 / 4 / 5 / Zero 2 W (arm64), branche ${GITHUB_REF_NAME}. Téléchargez le fichier .img.xz puis suivez le README pour flasher et tester." \
+            || gh release upload "$TAG" deploy/* --clobber
+          fi

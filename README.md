@@ -90,7 +90,7 @@ sudo apt install parted xz-utils e2fsprogs qemu-user-static
 sudo ./build/build-image.sh 0.1.0
 ```
 
-L'Action GitHub `.github/workflows/build.yml` fait la même chose à chaque push et publie une Release pour chaque tag `v*`.
+L'Action GitHub `.github/workflows/build.yml` fait la même chose à chaque push et publie une pré-version `test-AAAAMMJJ-HHMM-commit`. Pour publier une vraie release : onglet **Actions**, « Construire l'image », **Run workflow** sur `main` avec un numéro de version (par exemple `v2026.12.01`), ou pousser un tag `v*`.
 
 Tests hors matériel : `python3 tests/test_cadre.py`.
 
