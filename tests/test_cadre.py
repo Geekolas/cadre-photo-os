@@ -240,6 +240,92 @@ def test_users():
     print("ok comptes")
 
 
+def test_invite():
+    import app as webapp
+    # suite de test_users : le compte « admin » existe
+    a = webapp.app.test_client()
+    assert a.post("/connexion", data={"name": "admin", "p": "ancien1"}).status_code == 302
+    a.get("/")
+    with a.session_transaction() as sess:
+        tok = sess["csrf"]
+    HA = {"X-Csrf": tok}
+    base = {"csrf": tok, "interval": "15", "interval_unit": "1", "order": "random"}
+    assert cc.invite_token() is None
+    # QR standard : pas de jeton
+    a.post("/reglages", data=dict(base, qr_mode="standard", qr_corner="bl"))
+    s = cc.load_settings()
+    assert s["qr_mode"] == "standard" and s["qr_corner"] == "bl" and cc.invite_token() is None
+    assert cc.qr_url("standard", "192.168.1.20") == "http://192.168.1.20/"
+    assert a.get("/qr.png").status_code == 200
+    # QR invité : jeton créé, stable tant qu'on ne change rien
+    a.post("/reglages", data=dict(base, qr_mode="invite", qr_corner="tr"))
+    t1 = cc.invite_token()
+    assert t1 and len(t1) >= 12
+    a.post("/reglages", data=dict(base, qr_mode="invite", qr_corner="br"))
+    assert cc.invite_token() == t1
+    assert "/invite/" + t1 in a.get("/reglages").get_data(as_text=True)
+    assert a.get("/qr.png").content_type == "image/png"
+
+    v = webapp.app.test_client()
+    assert v.get("/invite/mauvais").status_code == 302 and v.get("/").status_code == 302
+    r = v.get("/invite/" + t1)
+    assert r.status_code == 302
+    html = v.get("/").get_data(as_text=True)
+    assert "Bienvenue" in html and "+ Album" not in html
+    with v.session_transaction() as sess:
+        HV = {"X-Csrf": sess["csrf"]}
+    for page in ("/reglages", "/systeme", "/comptes"):
+        assert v.get(page).status_code == 302, page
+    assert v.post("/api/users", json={"action": "add", "name": "X", "password": "xxxxxx"}, headers=HV).status_code == 403
+    assert v.post("/api/albums", json={"action": "create", "name": "Pirate"}, headers=HV).status_code == 403
+    assert v.post("/api/invite", json={}, headers=HV).status_code == 403
+    r = v.post("/api/upload", data={"album": "Famille", "photos": (jpeg(80, 60, (7, 7, 7)), "fete.jpg")},
+               headers=HV, content_type="multipart/form-data")
+    assert r.status_code == 200, r.data
+    pg = r.get_json()["ok"][0]
+    assert webapp.owners()["Famille/" + pg].startswith("invite:")
+    assert "· Invité" in a.get("/?album=Famille").get_data(as_text=True)
+    # un autre invité ne peut pas supprimer la photo du premier
+    v2 = webapp.app.test_client()
+    v2.get("/invite/" + t1)
+    v2.get("/")
+    with v2.session_transaction() as sess:
+        HV2 = {"X-Csrf": sess["csrf"]}
+    assert v2.post("/api/photos", json={"action": "delete", "album": "Famille", "names": [pg]},
+                   headers=HV2).get_json()["done"] == 0
+    # nouveau QR code : les invités connectés sont déconnectés
+    assert a.post("/api/invite", json={}, headers=HA).status_code == 200
+    t2 = cc.invite_token()
+    assert t2 != t1 and v.get("/").status_code == 302
+    v.get("/invite/" + t2)
+    assert v.get("/").status_code == 200
+    assert v.post("/api/photos", json={"action": "delete", "album": "Famille", "names": [pg]},
+                  headers=HV).status_code == 403  # nouvelle session invité = nouveau jeton CSRF
+    # désactivation : accès coupé, jeton supprimé ; réactivation : nouveau jeton
+    a.post("/reglages", data=dict(base, qr_mode="off"))
+    assert cc.invite_token() is None and not os.path.exists(cc.INVITE_FILE)
+    assert v.get("/").status_code == 302 and v.get("/invite/" + t2).status_code == 302
+    a.post("/reglages", data=dict(base, qr_mode="invite"))
+    assert cc.invite_token() not in (None, t1, t2)
+    # un compte connecté qui scanne le QR invité garde son compte
+    a.get("/invite/" + cc.invite_token())
+    assert a.get("/reglages").status_code == 200
+    # écran : QR dans le coin, et second QR sur l'accueil
+    s = cc.load_settings()
+    for corner in ("tr", "tl", "br", "bl"):
+        s.update(qr_corner=corner, show_clock=True, show_caption=True)
+        im = slideshow.draw_corner_qr(Image.new("RGB", (1920, 1080), (200, 0, 0)), s, "http://192.168.1.20/invite/abc")
+        assert im.getpixel((960, 540)) == (200, 0, 0)
+        x = 30 if corner[1] == "l" else 1890
+        y = 30 if corner[0] == "t" else 1080 - 30 - 1080 // 22 * 3
+        assert im.getpixel((x, y)) != (200, 0, 0) or corner[0] == "b", corner
+    slideshow._ip_cache[:] = [9e18, "192.168.1.20"]
+    assert slideshow.corner_qr_url(s) == "http://192.168.1.20/invite/" + cc.invite_token()
+    assert slideshow.corner_qr_url(dict(s, qr_mode="off")) is None
+    a.post("/reglages", data=dict(base, qr_mode="off"))
+    print("ok invité")
+
+
 def test_boot_conf():
     p = os.path.join(TMP, "cadre.txt")
     open(p, "wb").write(b'\xef\xbb\xbf# x\r\nwifi_nom = "Ma Box"\r\nWIFI_MOT_DE_PASSE=a=b\r\n')
@@ -286,6 +372,7 @@ if __name__ == "__main__":
         test_slideshow_run()
         test_web()
         test_users()
+        test_invite()
     finally:
         shutil.rmtree(TMP, ignore_errors=True)
     print("TOUS LES TESTS PASSENT")

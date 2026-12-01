@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block body %}
+{% if me.guest %}<p class="flash">Bienvenue ! Vous pouvez ajouter vos photos au cadre, et supprimer celles que vous avez ajoutées.</p>{% endif %}
 <section class="card now" id="now">
   <img id="now-img" alt="">
   <div>
@@ -19,7 +20,7 @@
     {% for a in albums %}
       <a href="/?album={{ a|urlencode }}" class="chip {{ 'on' if a == album }}">{{ a }} <small>{{ counts[a] }}</small>{% if not diffuses or a in diffuses %} 📺{% endif %}</a>
     {% endfor %}
-    <button class="chip" onclick="newAlbum()">+ Album</button>
+    {% if not me.guest %}<button class="chip" onclick="newAlbum()">+ Album</button>{% endif %}
   </div>
   {% if me.admin %}
   <div class="row small">

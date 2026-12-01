@@ -56,6 +56,7 @@ Ouvrez l'adresse affichée depuis un appareil connecté au même réseau. À la 
 - **Affichage** : durée par photo, ordre, fondu, cadrage, fond flou, rotation, albums diffusés, heure à l'écran, mise en veille la nuit, mode événement.
 - **Système** : Wi-Fi, nom, fuseau horaire, redémarrer, éteindre.
 - **Comptes** : un compte par membre de la famille. Un **membre** ajoute des photos et peut supprimer ou déplacer celles qu'il a ajoutées ; il ne voit ni l'affichage ni le système. Un **administrateur** a tous les droits. Chaque vignette indique qui a ajouté la photo.
+- **QR code invité** (Affichage → « QR code dans un coin de l'écran ») : un QR code s'affiche dans le coin choisi des photos. En mode **Standard** il ouvre la page de connexion du cadre (adresse IP). En mode **Invité** il connecte sans compte : l'invité peut ajouter des photos et supprimer les siennes, rien d'autre. Repasser sur « Aucun » ou « Standard » coupe aussitôt l'accès des invités, et le réactiver crée un nouveau QR code (bouton « Nouveau QR code invité » pour le changer sans couper).
 
 Une photo ajoutée apparaît dans le diaporama en quelques secondes.
 

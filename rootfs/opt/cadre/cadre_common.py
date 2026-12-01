@@ -13,6 +13,7 @@ THUMBS_DIR = os.path.join(DATA_DIR, "thumbs")
 HIDDEN_DIR = os.path.join(DATA_DIR, "masquees")
 CONFIG_DIR = os.path.join(DATA_DIR, "config")
 SETTINGS_FILE = os.path.join(CONFIG_DIR, "settings.json")
+INVITE_FILE = os.path.join(CONFIG_DIR, "invite.json")  # {"token": "..."} : accès invité
 
 CMD_FILE = os.path.join(RUN_DIR, "cmd")
 CURRENT_FILE = os.path.join(RUN_DIR, "current.json")
@@ -37,6 +38,8 @@ DEFAULT_SETTINGS = {
     "schedule_on": "07:00",
     "schedule_off": "23:00",
     "event_mode": False,        # nouvelles photos en priorité
+    "qr_mode": "off",           # off | standard (page de connexion) | invite (sans compte)
+    "qr_corner": "tr",          # tr | tl | br | bl : coin de l'écran pour le QR code
 }
 
 
@@ -151,3 +154,32 @@ def read_boot_conf(path=None):
 
 def is_yes(v):
     return str(v).strip().lower() in ("1", "oui", "yes", "true", "vrai", "on")
+
+
+def invite_token():
+    """Jeton de l'accès invité, ou None si l'accès invité est désactivé."""
+    if load_settings().get("qr_mode") != "invite":
+        return None
+    return (read_json(INVITE_FILE, {}) or {}).get("token") or None
+
+
+def local_ip():
+    """Première adresse IPv4 du cadre (celle qu'on met dans les QR codes)."""
+    import subprocess
+    try:
+        out = subprocess.run(["hostname", "-I"], capture_output=True, text=True, timeout=3).stdout
+        ips = [ip for ip in out.split() if ":" not in ip]
+        return ips[0] if ips else None
+    except Exception:
+        return None
+
+
+def qr_url(mode, ip, token=None):
+    """Adresse encodée dans le QR code affiché dans un coin de l'écran."""
+    if not ip:
+        return None
+    if mode == "invite" and token:
+        return "http://%s/invite/%s" % (ip, token)
+    if mode == "standard":
+        return "http://%s/" % ip
+    return None
