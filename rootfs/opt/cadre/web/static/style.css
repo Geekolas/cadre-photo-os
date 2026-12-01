@@ -35,3 +35,4 @@ a { color: var(--accent); }
 figure.locked { cursor: default; }
 table.users { width: 100%; border-collapse: collapse; } table.users td { padding: 8px 4px; border-top: 1px solid var(--line); vertical-align: middle; }
 .tag { font-size: .75rem; padding: 2px 8px; border-radius: 999px; background: var(--bg); border: 1px solid var(--line); }
+.qr img { border-radius: 8px; background: #fff; } .qr code { word-break: break-all; }

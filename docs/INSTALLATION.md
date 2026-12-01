@@ -179,6 +179,7 @@ L'onglet **Système** permet de changer de Wi-Fi, de renommer le cadre, de redé
 - **Débrancher le cadre** : vos photos ne risquent rien. Pour plus de sécurité, utilisez quand même **Système**, puis **Éteindre**, et attendez 20 secondes avant de débrancher.
 - **Rallumer** : rebranchez simplement l'alimentation.
 - **Déménager le cadre ou changer de box** : si le cadre ne trouve plus son Wi-Fi, il ouvre de lui-même le réseau « Cadre-Photo-Setup » au bout d'une minute environ. Les photos continuent de défiler, avec en haut à gauche un encart « Wi-Fi perdu » et son QR code : scannez-le, la page du cadre s'ouvre, connectez-vous avec un compte administrateur et choisissez la nouvelle box. Vous pouvez aussi renseigner le nouveau Wi-Fi dans `cadre.txt` depuis un ordinateur : il est relu à chaque démarrage.
+- **Laisser des invités ajouter leurs photos** (fête, vacances) : dans **Affichage**, choisissez le QR code **Invité** puis **Enregistrer**. Un QR code apparaît dans un coin des photos : vos invités le scannent (connectés au même Wi-Fi que le cadre) et ajoutent leurs photos sans créer de compte. Après la fête, choisissez **Aucun** : leur accès est coupé. Le QR code **Standard** mène simplement à la page de connexion.
 - **Offrir le cadre avec des photos** : ajoutez les photos chez vous, puis le destinataire configure son Wi-Fi avec « Cadre-Photo-Setup ».
 
 ---

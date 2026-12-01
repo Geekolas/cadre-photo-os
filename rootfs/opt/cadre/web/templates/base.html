@@ -16,7 +16,8 @@
     <a href="/reglages" class="{{ 'on' if request.path == '/reglages' }}">Affichage</a>
     <a href="/systeme" class="{{ 'on' if request.path == '/systeme' }}">Système</a>
     {% endif %}
-    <a href="/comptes" class="{{ 'on' if request.path == '/comptes' }}" title="Connecté : {{ me.name }}">{{ 'Comptes' if me.admin else me.name }}</a>
+    {% if me.guest %}<a>{{ me.name }}</a>{% else %}
+    <a href="/comptes" class="{{ 'on' if request.path == '/comptes' }}" title="Connecté : {{ me.name }}">{{ 'Comptes' if me.admin else me.name }}</a>{% endif %}
   </nav>
   {% endif %}
 </header>

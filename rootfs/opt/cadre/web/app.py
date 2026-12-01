@@ -93,16 +93,29 @@ def has_password():
     return bool(load_users())
 
 
+GUEST_NAME = "Invité"
+
+
 def current_user():
     """Utilisateur de la session, relu à chaque requête : un compte supprimé ou un
-    mot de passe changé déconnecte aussitôt les sessions ouvertes."""
+    mot de passe changé déconnecte aussitôt les sessions ouvertes. Un invité (entré par
+    le QR code) n'est valable que tant que son jeton est celui de l'accès invité actif."""
     if "me" not in g:
         g.me = None
         k = session.get("user")
         u = load_users().get(k) if k else None
         if u and session.get("gen") == u.get("gen", 0):
-            g.me = dict(u, key=k, admin=u.get("role") == "admin")
+            g.me = dict(u, key=k, admin=u.get("role") == "admin", guest=False)
+        elif session.get("guest") and session.get("guest") == cc.invite_token():
+            g.me = {"key": "invite:" + session.get("gid", ""), "name": GUEST_NAME,
+                    "role": "invite", "admin": False, "guest": True}
     return g.me
+
+
+def display_name(key, users):
+    if key and key.startswith("invite:"):
+        return GUEST_NAME
+    return (users.get(key) or {}).get("name", "") if key else ""
 
 
 def _open_session(key, u):
@@ -128,6 +141,10 @@ def login_required(f=None, admin=False):
             if api:
                 return jsonify(error="non connecté"), 401
             return redirect(url_for("login", next=request.path))
+        if f.__name__ in GUEST_FORBIDDEN and me["guest"]:
+            if api:
+                return jsonify(error="non disponible pour un invité"), 403
+            return redirect(url_for("index"))
         if admin and not me["admin"]:
             if api:
                 return jsonify(error="réservé aux administrateurs"), 403
@@ -138,6 +155,7 @@ def login_required(f=None, admin=False):
 
 
 admin_required = login_required(admin=True)
+GUEST_FORBIDDEN = {"comptes", "api_users"}  # un invité n'a pas de compte à gérer
 
 
 # Qui a ajouté quelle photo : {"album/nom.jpg": "cle"}
@@ -237,6 +255,25 @@ def login():
     return render_template("login.html", err=err, name=name, single=len(users) == 1)
 
 
+@app.route("/invite/<token>")
+def invite(token):
+    """Entrée par le QR code invité : session sans compte, limitée à l'ajout de photos."""
+    me = current_user()
+    if me and not me["guest"]:
+        return redirect(url_for("index"))  # déjà connecté avec un vrai compte
+    cur = cc.invite_token()
+    if not cur or not secrets.compare_digest(token, cur):
+        time.sleep(1)
+        flash("Ce QR code invité n'est plus valable. Demandez au propriétaire du cadre.")
+        return redirect(url_for("login"))
+    session.clear()
+    session.permanent = True
+    session["guest"] = cur
+    session["gid"] = secrets.token_hex(4)
+    g.pop("me", None)
+    return redirect(url_for("index"))
+
+
 @app.route("/deconnexion")
 def logout():
     session.clear()
@@ -261,7 +298,7 @@ def index():
     by = {}
     for p in photos:
         k = o.get(album + "/" + p)
-        by[p] = {"name": (users.get(k) or {}).get("name", "") if k else "",
+        by[p] = {"name": display_name(k, users),
                  "mine": can_edit(me, album, p, o)}
     return render_template("index.html", albums=albums, album=album, photos=photos,
                            counts=counts, diffuses=s.get("albums") or [], by=by,
@@ -293,6 +330,13 @@ def reglages():
         s["show_caption"] = bool(f.get("show_caption"))
         s["event_mode"] = bool(f.get("event_mode"))
         s["schedule_enabled"] = bool(f.get("schedule_enabled"))
+        mode = f.get("qr_mode") if f.get("qr_mode") in ("off", "standard", "invite") else "off"
+        if mode != "invite":
+            _new_invite(False)  # désactiver = les invités connectés sont déconnectés
+        elif s.get("qr_mode") != "invite" or not os.path.exists(cc.INVITE_FILE):
+            _new_invite(True)  # réactiver = nouveau QR code, l'ancien ne marche plus
+        s["qr_mode"] = mode
+        s["qr_corner"] = f.get("qr_corner") if f.get("qr_corner") in ("tr", "tl", "br", "bl") else "tr"
         for k in ("schedule_on", "schedule_off"):
             v = f.get(k, "")
             if len(v) == 5 and v[2] == ":":
@@ -300,7 +344,51 @@ def reglages():
         cc.save_settings(s)
         flash("Réglages enregistrés : le cadre les applique tout de suite.")
         return redirect(url_for("reglages"))
-    return render_template("reglages.html", s=s, albums=cc.list_albums())
+    return render_template("reglages.html", s=s, albums=cc.list_albums(),
+                           qr_link=cc.qr_url(s.get("qr_mode"), _ip_for_qr(), cc.invite_token()))
+
+
+def _new_invite(active):
+    """Nouveau jeton invité (l'ancien QR code ne marche plus), ou aucun si désactivé."""
+    if active:
+        cc.write_json(cc.INVITE_FILE, {"token": secrets.token_urlsafe(9)})
+    elif os.path.exists(cc.INVITE_FILE):
+        os.unlink(cc.INVITE_FILE)
+
+
+def _ip_for_qr():
+    return cc.local_ip() or (request.host or "").split(":")[0]
+
+
+@app.route("/api/invite", methods=["POST"])
+@admin_required
+def api_invite():
+    """Changer le QR code invité : les invités déjà connectés sont déconnectés."""
+    if cc.load_settings().get("qr_mode") != "invite":
+        return jsonify(error="l'accès invité est désactivé"), 400
+    _new_invite(True)
+    cc.save_settings(cc.load_settings())  # l'afficheur redessine le QR code aussitôt
+    return jsonify(ok=True, url=cc.qr_url("invite", _ip_for_qr(), cc.invite_token()))
+
+
+@app.route("/qr.png")
+@admin_required
+def qr_png():
+    """Le même QR code que sur l'écran, pour l'envoyer par message par exemple."""
+    s = cc.load_settings()
+    url = cc.qr_url(s.get("qr_mode"), _ip_for_qr(), cc.invite_token())
+    if not url:
+        abort(404)
+    import io
+    import qrcode
+    q = qrcode.QRCode(border=2, box_size=8)
+    q.add_data(url)
+    q.make(fit=True)
+    b = io.BytesIO()
+    q.make_image(fill_color="black", back_color="white").save(b)
+    resp = app.response_class(b.getvalue(), mimetype="image/png")
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
 
 
 def _wifi_list():
@@ -566,6 +654,8 @@ def api_albums():
     if not name:
         return jsonify(error="nom invalide"), 400
     p = os.path.join(cc.PHOTOS_DIR, name)
+    if current_user()["guest"]:
+        return jsonify(error="non disponible pour un invité"), 403
     if action != "create" and not current_user()["admin"]:
         return jsonify(error="réservé aux administrateurs"), 403
     if action == "create":

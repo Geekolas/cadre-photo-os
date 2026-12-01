@@ -318,7 +318,19 @@ def draw_overlays(canvas, s, caption=None):
     return canvas
 
 
+_qr_cache = {}
+
+
 def qr_image(data, px):
+    key = (data, px)
+    if key not in _qr_cache:
+        if len(_qr_cache) >= 4:
+            _qr_cache.clear()  # quelques QR seulement : pas d'accumulation en mémoire
+        _qr_cache[key] = _make_qr(data, px)
+    return _qr_cache[key]
+
+
+def _make_qr(data, px):
     try:
         import qrcode
     except ImportError:
@@ -371,6 +383,51 @@ def draw_ap_banner(canvas, ssid):
     return canvas
 
 
+_ip_cache = [0, None]
+
+
+def cached_ip():
+    """Adresse IP du cadre, relue au plus une fois par minute (Pi Zero : rester léger)."""
+    if time.time() - _ip_cache[0] > 60:
+        _ip_cache[:] = [time.time(), cc.local_ip()]
+    return _ip_cache[1]
+
+
+def corner_qr_url(s):
+    mode = s.get("qr_mode")
+    if mode not in ("standard", "invite"):
+        return None
+    return cc.qr_url(mode, cached_ip(), cc.invite_token() if mode == "invite" else None)
+
+
+def draw_corner_qr(canvas, s, url):
+    """QR code dans un coin de la photo : connexion (standard) ou accès invité."""
+    W, H = canvas.size
+    unit = max(12, H // 30)
+    pad = unit // 2
+    qsize = max(72, int(min(W, H) * 0.16))
+    qr = qr_image(url, qsize)
+    if qr is None:
+        return canvas
+    label = "Ajoutez vos photos" if s.get("qr_mode") == "invite" else "Ajouter des photos"
+    f = font(int(unit * 0.7))
+    d = ImageDraw.Draw(canvas)
+    lh = int(unit * 1.1)
+    bw = max(qsize, int(d.textlength(label, font=f))) + 2 * pad
+    bh = qsize + lh + 2 * pad
+    corner = s.get("qr_corner") or "tr"
+    x = pad if corner[1] == "l" else W - pad - bw
+    y = pad if corner[0] == "t" else H - pad - bh
+    if corner == "br" and s.get("show_clock"):
+        y -= int(H // 22 * 3.2)  # au-dessus de l'heure
+    elif corner == "bl" and s.get("show_caption"):
+        y -= int(H // 22 * 1.4)  # au-dessus de la date de la photo
+    canvas.paste(Image.new("RGB", (bw, bh), (20, 24, 32)), (x, y))
+    canvas.paste(qr, (x + (bw - qsize) // 2, y + pad))
+    d.text((x + bw // 2, y + pad + qsize + lh // 2), label, font=f, fill=(255, 255, 255), anchor="mm")
+    return canvas
+
+
 def network_info():
     host = socket.gethostname()
     ips = []
@@ -408,6 +465,9 @@ def compose_welcome(size, s, n_photos=0):
         lines = ["Pour ajouter des photos, ouvrez depuis le même réseau :",
                  url, "ou http://%s" % ips[0]]
         qrs = [(qr_image("http://%s" % ips[0], qsize), "Scanner pour ouvrir")]
+        tok = cc.invite_token()
+        if tok:  # accès invité actif : un second QR pour ajouter des photos sans compte
+            qrs.append((qr_image(cc.qr_url("invite", ips[0], tok), qsize), "Invité, sans compte"))
     else:
         lines = ["Recherche du réseau…",
                  "Branchez un câble Ethernet ou renseignez le Wi-Fi",
@@ -624,6 +684,10 @@ def main():
                     ssid = ap_ssid()
                     if ssid:  # Wi-Fi perdu : on garde les photos mais on indique comment reconnecter
                         frame = draw_ap_banner(frame, ssid)
+                    else:
+                        url = corner_qr_url(s)
+                        if url:
+                            frame = draw_corner_qr(frame, s, url)
                     current = p
                     break
                 except Exception as e:
