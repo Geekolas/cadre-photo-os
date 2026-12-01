@@ -13,9 +13,10 @@
 # Pays (règlementation radio), FR par défaut :
 #WIFI_PAYS=FR
 
-# Sans Wi-Fi renseigné ni câble Ethernet, le cadre ouvre au bout
+# Sans Wi-Fi renseigné ni câble Ethernet, ou si le Wi-Fi connu
+# n'est plus joignable (box changée), le cadre ouvre au bout
 # d'une minute un Wi-Fi de configuration « Cadre-Photo-Setup » :
-# un QR code s'affiche alors à l'écran.
+# un QR code s'affiche alors à l'écran (en encart sur les photos).
 
 # --- Nom du cadre ------------------------------------------
 # L'interface web sera sur http://<nom>.local

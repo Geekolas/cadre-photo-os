@@ -44,7 +44,7 @@ Insérez la carte, branchez l'écran HDMI, puis l'alimentation. Le premier déma
 
 L'écran affiche ensuite un accueil avec l'adresse du cadre, par exemple `http://cadre-4f2a.local`, son adresse IP et un QR code.
 
-**Sans réseau** : au bout d'une minute environ, le cadre ouvre un Wi-Fi **Cadre-Photo-Setup** et l'écran affiche deux QR codes. Le premier connecte votre téléphone à ce Wi-Fi, le second ouvre la page `http://10.42.0.1` où vous choisissez votre box. Il faut d'abord créer le mot de passe administrateur.
+**Sans réseau** : au bout d'une minute environ, le cadre ouvre un Wi-Fi **Cadre-Photo-Setup** et l'écran affiche deux QR codes. Le premier connecte votre téléphone à ce Wi-Fi, le second ouvre la page `http://10.42.0.1` où vous choisissez votre box. Il faut d'abord créer le mot de passe administrateur. Si le cadre perd son Wi-Fi alors qu'il a déjà des photos (box changée, déménagement), il ouvre ce même réseau et les photos continuent de défiler avec un encart « Wi-Fi perdu » et son QR code.
 
 ### 5. Ajouter des photos
 

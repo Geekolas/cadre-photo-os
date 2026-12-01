@@ -139,6 +139,8 @@ def login():
             session.permanent = True
             session["ok"] = True
             nxt = request.args.get("next") or "/"
+            if os.path.exists(cc.AP_FILE) and nxt == "/":
+                nxt = url_for("systeme")  # Wi-Fi perdu : directement au choix du réseau
             return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else "/")
         time.sleep(1)
         err = "Mot de passe incorrect."

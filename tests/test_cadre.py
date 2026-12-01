@@ -52,6 +52,24 @@ def test_compose():
     print("ok compose")
 
 
+def test_ap_banner():
+    # photos présentes + Wi-Fi perdu : la photo reste affichée avec l'encart de reconnexion
+    os.makedirs(cc.RUN_DIR, exist_ok=True)
+    assert slideshow.ap_ssid() is None
+    open(cc.AP_FILE, "w").write('{"ssid": "Cadre-Photo-Setup"}')
+    try:
+        assert slideshow.ap_ssid() == "Cadre-Photo-Setup"
+        for size in ((800, 480), (480, 800), (1920, 1080)):
+            im = Image.new("RGB", size, (200, 0, 0))
+            out = slideshow.draw_ap_banner(im, "Cadre-Photo-Setup")
+            assert out.size == size
+            assert out.getpixel((size[0] - 2, size[1] - 2)) == (200, 0, 0)  # photo visible
+            assert out.getpixel((size[1] // 60 + 3, size[1] // 60 + 3)) != (200, 0, 0)  # encart
+    finally:
+        os.unlink(cc.AP_FILE)
+    print("ok encart wifi")
+
+
 def test_playlist():
     cc.ensure_dirs()
     a = os.path.join(cc.PHOTOS_DIR, "A")
@@ -134,11 +152,15 @@ def test_web():
     open(cc.AP_FILE, "w").write('{"ssid": "Cadre-Photo-Setup"}')
     r = c.get("/generate_204", headers={"Host": "connectivitycheck.gstatic.com"})
     assert r.status_code == 302 and r.location.startswith("http://10.42.0.1")
+    # Wi-Fi perdu avec un mot de passe déjà défini : après connexion, page du choix du réseau
+    c.get("/deconnexion")
+    r = c.post("/connexion", data={"p": "secret1"}, headers={"Host": "10.42.0.1"})
+    assert r.status_code == 302 and r.location.endswith("/systeme"), r.location
     os.unlink(cc.AP_FILE)
     c.get("/deconnexion")
     assert c.get("/").status_code == 302
     r = c.post("/connexion", data={"p": "secret1"})
-    assert r.status_code == 302
+    assert r.status_code == 302 and not r.location.endswith("/systeme")
     print("ok web")
 
 
@@ -154,6 +176,7 @@ if __name__ == "__main__":
     try:
         test_boot_conf()
         test_compose()
+        test_ap_banner()
         test_playlist()
         test_slideshow_run()
         test_web()
