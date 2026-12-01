@@ -10,6 +10,13 @@
 # Nom exact du réseau (respectez majuscules et espaces) :
 #WIFI_NOM=MaBox-1234
 #WIFI_MOT_DE_PASSE=motdepasse-du-wifi
+# Jusqu'à 2 autres réseaux (résidence secondaire, partage de
+# connexion du téléphone…) : le cadre se connecte à celui qui
+# est à portée.
+#WIFI_NOM_2=AutreBox
+#WIFI_MOT_DE_PASSE_2=motdepasse-2
+#WIFI_NOM_3=Telephone-de-Nicolas
+#WIFI_MOT_DE_PASSE_3=motdepasse-3
 # Pays (règlementation radio), FR par défaut :
 #WIFI_PAYS=FR
 

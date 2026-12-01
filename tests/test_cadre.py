@@ -172,9 +172,38 @@ def test_boot_conf():
     print("ok cadre.txt")
 
 
+def test_wifi_multi():
+    # plusieurs Wi-Fi dans cadre.txt : un profil NetworkManager par réseau (nmcli simulé)
+    d = os.path.join(TMP, "wifi")
+    bindir = os.path.join(d, "bin")
+    os.makedirs(bindir)
+    os.makedirs(os.path.join(d, "data", "config"))
+    log = os.path.join(d, "nmcli.log")
+    fake = os.path.join(bindir, "nmcli")
+    with open(fake, "w") as f:
+        f.write('#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s"\n' % log)
+    os.chmod(fake, 0o755)
+    conf = os.path.join(d, "cadre.txt")
+    with open(conf, "w", encoding="utf-8") as f:
+        f.write("WIFI_NOM=Maison\r\nWIFI_MOT_DE_PASSE=secret1\r\n"
+                "#WIFI_NOM_2=Ignoré\r\nWIFI_NOM_3=Chez Mamie\r\nWIFI_MOT_DE_PASSE_3=\"m d p\"\r\n")
+    env = dict(os.environ, PATH=bindir + os.pathsep + os.environ["PATH"], CADRE_BOOT_CONF=conf,
+               CADRE_RUN=os.path.join(d, "run"), CADRE_DATA=os.path.join(d, "data"))
+    script = os.path.join(ROOT, "rootfs/usr/local/sbin/cadre-wifi")
+    subprocess.run(["bash", script, "apply"], env=env, check=True)
+    adds = [line for line in open(log, encoding="utf-8").read().splitlines() if line.startswith("con add")]
+    assert len(adds) == 2, adds
+    assert "con-name cadre-wifi ssid Maison" in adds[0] and "wifi-sec.psk secret1" in adds[0], adds[0]
+    assert "autoconnect-priority 10" in adds[0]
+    assert "con-name cadre-wifi-3 ssid Chez Mamie" in adds[1] and "wifi-sec.psk m d p" in adds[1], adds[1]
+    assert "autoconnect-priority 8" in adds[1]
+    print("ok plusieurs wifi")
+
+
 if __name__ == "__main__":
     try:
         test_boot_conf()
+        test_wifi_multi()
         test_compose()
         test_ap_banner()
         test_playlist()

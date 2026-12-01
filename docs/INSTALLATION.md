@@ -87,6 +87,8 @@ Imager vous demande ensuite si vous voulez **personnaliser le système** (*OS cu
 5. Enregistrez (Ctrl+S sur Windows, Cmd+S sur Mac), en gardant le même nom de fichier.
 6. **Éjectez la carte proprement** avant de la retirer : sous Windows, clic droit sur bootfs puis Éjecter ; sur Mac, la flèche ⏏ à côté de bootfs.
 
+> **Plusieurs Wi-Fi** (maison, résidence secondaire, partage de connexion du téléphone…) : faites de même avec les lignes `WIFI_NOM_2` / `WIFI_MOT_DE_PASSE_2` et `WIFI_NOM_3` / `WIFI_MOT_DE_PASSE_3`. Le cadre se connecte à celui qui est à portée.
+
 > Dans le même fichier, vous pouvez aussi donner un nom à votre cadre, par exemple `NOM_CADRE=cadre-salon`. Il sera alors joignable à l'adresse `http://cadre-salon.local`.
 
 ---

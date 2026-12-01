@@ -34,6 +34,8 @@ WIFI_MOT_DE_PASSE=mot-de-passe-du-wifi
 
 Enregistrez, puis éjectez la carte proprement.
 
+Plusieurs réseaux sont possibles avec `WIFI_NOM_2` / `WIFI_MOT_DE_PASSE_2` et `WIFI_NOM_3` / `WIFI_MOT_DE_PASSE_3` : le cadre se connecte à celui qui est à portée. Les réseaux choisis ensuite depuis l'interface web s'ajoutent à ceux-ci (les 5 derniers sont gardés).
+
 Autres options dans le même fichier : nom du cadre, fuseau horaire, SSH, racine en lecture seule.
 
 Avec un câble Ethernet branché, il n'y a rien à renseigner.
