@@ -69,7 +69,7 @@ for f in "$BOOT/reset" "$BOOT/reset.txt"; do
   if [ -e "$f" ]; then
     log "réinitialisation demandée"
     rm -f "$STATE/auth.json" "$STATE/settings.json" "$STATE/hostname" "$STATE/timezone"
-    if grep -qi "photos" "$f" 2>/dev/null; then rm -rf "$DATA/photos" "$DATA/thumbs" "$DATA/masquees"; mkdir -p "$DATA/photos/Général"; fi
+    if grep -qi "photos" "$f" 2>/dev/null; then rm -rf "$DATA/photos" "$DATA/thumbs" "$DATA/masquees" "$STATE/owners.json"; mkdir -p "$DATA/photos/Général"; fi
     rm -f /etc/NetworkManager/system-connections/cadre-*.nmconnection
     rm -f "$f"
   fi

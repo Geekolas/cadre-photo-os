@@ -122,11 +122,12 @@ En cas d'erreur de mot de passe, le cadre rouvre « Cadre-Photo-Setup » au bout
 
 ---
 
-## Étape 6 : se connecter au cadre et créer le mot de passe
+## Étape 6 : se connecter au cadre et créer votre compte
 
 1. Sur votre téléphone ou votre ordinateur, **connecté au même Wi-Fi que le cadre**, scannez le QR code de l'écran ou tapez l'adresse affichée dans le navigateur.
    *Sur certains téléphones Android, l'adresse en `.local` ne fonctionne pas : tapez alors l'adresse IP, par exemple `http://192.168.1.42`.*
-2. À la première visite, choisissez un **mot de passe administrateur** d'au moins 6 caractères. Il protège l'accès à vos photos. Notez-le bien.
+2. À la première visite, choisissez votre **nom** et un **mot de passe** d'au moins 6 caractères : c'est le compte administrateur. Il protège l'accès à vos photos. Notez-le bien.
+3. Pour que d'autres personnes ajoutent des photos, ouvrez **Comptes** et créez un compte par personne (rôle **Membre**). Donnez-lui son nom, son mot de passe et l'adresse du cadre. Un membre peut ajouter des photos et supprimer ou déplacer les siennes, mais ne peut pas changer les réglages ni le Wi-Fi. Il peut changer son mot de passe depuis l'onglet à son nom.
 
 <img src="images/1-premier-demarrage.jpg" width="300" alt="Création du mot de passe">
 
@@ -169,7 +170,7 @@ L'onglet **Affichage** permet de choisir, avec un effet immédiat :
 
 <img src="images/4-affichage.jpg" width="300" alt="Onglet Affichage">
 
-L'onglet **Système** permet de changer de Wi-Fi, de renommer le cadre, de changer le mot de passe, de redémarrer ou d'éteindre le cadre.
+L'onglet **Système** permet de changer de Wi-Fi, de renommer le cadre, de redémarrer ou d'éteindre le cadre. Les mots de passe se changent dans l'onglet **Comptes**.
 
 ---
 
@@ -177,7 +178,7 @@ L'onglet **Système** permet de changer de Wi-Fi, de renommer le cadre, de chang
 
 - **Débrancher le cadre** : vos photos ne risquent rien. Pour plus de sécurité, utilisez quand même **Système**, puis **Éteindre**, et attendez 20 secondes avant de débrancher.
 - **Rallumer** : rebranchez simplement l'alimentation.
-- **Déménager le cadre ou changer de box** : si le cadre ne trouve plus son Wi-Fi, il ouvre de lui-même le réseau « Cadre-Photo-Setup » au bout d'une minute environ. Les photos continuent de défiler, avec en haut à gauche un encart « Wi-Fi perdu » et son QR code : scannez-le, la page du cadre s'ouvre, entrez votre mot de passe administrateur et choisissez la nouvelle box. Vous pouvez aussi renseigner le nouveau Wi-Fi dans `cadre.txt` depuis un ordinateur : il est relu à chaque démarrage.
+- **Déménager le cadre ou changer de box** : si le cadre ne trouve plus son Wi-Fi, il ouvre de lui-même le réseau « Cadre-Photo-Setup » au bout d'une minute environ. Les photos continuent de défiler, avec en haut à gauche un encart « Wi-Fi perdu » et son QR code : scannez-le, la page du cadre s'ouvre, connectez-vous avec un compte administrateur et choisissez la nouvelle box. Vous pouvez aussi renseigner le nouveau Wi-Fi dans `cadre.txt` depuis un ordinateur : il est relu à chaque démarrage.
 - **Offrir le cadre avec des photos** : ajoutez les photos chez vous, puis le destinataire configure son Wi-Fi avec « Cadre-Photo-Setup ».
 
 ---
@@ -190,7 +191,8 @@ L'onglet **Système** permet de changer de Wi-Fi, de renommer le cadre, de chang
 | Le cadre redémarre tout seul ou se fige | L'alimentation est sans doute trop faible : utilisez l'alimentation officielle. |
 | « Aucun Wi-Fi connu n'a été trouvé » | Vérifiez le nom et le mot de passe (majuscules, espaces) et que le réseau est en 2,4 GHz, ou configurez-le avec le téléphone (étape 5). |
 | L'adresse `http://cadre-xxxx.local` ne s'ouvre pas | Tapez plutôt l'adresse IP affichée à l'écran. Vérifiez que le téléphone est sur le même Wi-Fi que le cadre, et pas en 4G/5G. |
-| Mot de passe du cadre oublié | Éteignez le cadre, mettez la carte dans l'ordinateur et créez sur **bootfs** un fichier vide nommé `reset` (`reset.txt` marche aussi, par exemple avec le Bloc-notes). Au démarrage suivant, vous choisirez un nouveau mot de passe. Les réglages d'affichage reviennent aux valeurs par défaut, mais vos photos sont conservées. |
+| Un membre a oublié son mot de passe | Un administrateur ouvre **Comptes** et touche **Mot de passe** à côté de son nom. |
+| Mot de passe administrateur oublié | Éteignez le cadre, mettez la carte dans l'ordinateur et créez sur **bootfs** un fichier vide nommé `reset` (`reset.txt` marche aussi, par exemple avec le Bloc-notes). Au démarrage suivant, vous recréerez le compte administrateur, puis ceux de la famille. Les réglages d'affichage reviennent aux valeurs par défaut, mais vos photos sont conservées. |
 | Une photo n'apparaît pas | Le format n'est peut-être pas reconnu : un message s'affiche alors sous la barre d'envoi. Les photos que le cadre n'arrive pas à afficher sont listées dans **Système**. |
 
 > **Réinitialisation complète** (photos comprises) : même manipulation que pour le mot de passe oublié, mais écrivez le mot `photos` dans le fichier `reset`.

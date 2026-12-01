@@ -10,12 +10,13 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import cadre_common as cc  # noqa: E402
 
-from flask import (Flask, abort, flash, jsonify, redirect, render_template,  # noqa: E402
+from flask import (Flask, abort, flash, g, jsonify, redirect, render_template,  # noqa: E402
                    request, send_from_directory, session, url_for)
 from PIL import Image, ImageOps  # noqa: E402
 from werkzeug.security import check_password_hash, generate_password_hash  # noqa: E402
@@ -58,25 +59,101 @@ app.permanent_session_lifetime = datetime.timedelta(days=90)
 
 
 # --------------------------------------------------------------------------
-# Authentification
+# Comptes : un ou plusieurs administrateurs, et des membres (la famille) qui
+# peuvent ajouter des photos et gérer les leurs, sans accès aux réglages.
+# auth.json = {"users": {"cle": {"name", "hash", "role", "gen"}}}
 # --------------------------------------------------------------------------
+ROLES = ("admin", "membre")
+OWNERS_FILE = os.path.join(cc.CONFIG_DIR, "owners.json")
+_lock = threading.Lock()
+
+
+def clean_name(name):
+    return " ".join((name or "").split())[:30]
+
+
+def user_key(name):
+    return clean_name(name).casefold()
+
+
+def load_users():
+    d = cc.read_json(AUTH_FILE, {}) or {}
+    if isinstance(d.get("users"), dict):
+        return d["users"]
+    if d.get("admin"):  # ancien format : un seul mot de passe administrateur
+        return {"admin": {"name": "admin", "hash": d["admin"], "role": "admin", "gen": 0}}
+    return {}
+
+
+def save_users(users):
+    cc.write_json(AUTH_FILE, {"users": users})
+
+
 def has_password():
-    return bool((cc.read_json(AUTH_FILE, {}) or {}).get("admin"))
+    return bool(load_users())
 
 
-def login_required(f):
+def current_user():
+    """Utilisateur de la session, relu à chaque requête : un compte supprimé ou un
+    mot de passe changé déconnecte aussitôt les sessions ouvertes."""
+    if "me" not in g:
+        g.me = None
+        k = session.get("user")
+        u = load_users().get(k) if k else None
+        if u and session.get("gen") == u.get("gen", 0):
+            g.me = dict(u, key=k, admin=u.get("role") == "admin")
+    return g.me
+
+
+def _open_session(key, u):
+    session.permanent = True
+    session["user"] = key
+    session["gen"] = u.get("gen", 0)
+    g.pop("me", None)
+
+
+def login_required(f=None, admin=False):
+    if f is None:
+        return functools.partial(login_required, admin=admin)
+
     @functools.wraps(f)
     def wrapper(*a, **kw):
+        api = request.path.startswith("/api/")
         if not has_password():
-            if request.path.startswith("/api/"):
+            if api:
                 return jsonify(error="configuration initiale requise"), 401
             return redirect(url_for("setup"))
-        if not session.get("ok"):
-            if request.path.startswith("/api/"):
+        me = current_user()
+        if not me:
+            if api:
                 return jsonify(error="non connecté"), 401
             return redirect(url_for("login", next=request.path))
+        if admin and not me["admin"]:
+            if api:
+                return jsonify(error="réservé aux administrateurs"), 403
+            flash("Cette page est réservée aux administrateurs du cadre.")
+            return redirect(url_for("index"))
         return f(*a, **kw)
     return wrapper
+
+
+admin_required = login_required(admin=True)
+
+
+# Qui a ajouté quelle photo : {"album/nom.jpg": "cle"}
+def owners():
+    return cc.read_json(OWNERS_FILE, {}) or {}
+
+
+def _update_owners(fn):
+    with _lock:
+        o = owners()
+        fn(o)
+        cc.write_json(OWNERS_FILE, o)
+
+
+def can_edit(me, album, name, o=None):
+    return me["admin"] or (o if o is not None else owners()).get(album + "/" + name) == me["key"]
 
 
 @app.before_request
@@ -106,7 +183,13 @@ def inject():
     if "csrf" not in session:
         session["csrf"] = secrets.token_hex(16)
     return {"csrf": session["csrf"], "hostname": socket.gethostname(),
-            "ap_mode": os.path.exists(cc.AP_FILE)}
+            "ap_mode": os.path.exists(cc.AP_FILE), "me": current_user()}
+
+
+def _check_password(p):
+    if len(p) < 6:
+        return "Le mot de passe doit faire au moins 6 caractères."
+    return None
 
 
 @app.route("/premier-demarrage", methods=["GET", "POST"])
@@ -114,18 +197,21 @@ def setup():
     if has_password():
         return redirect(url_for("index"))
     err = None
+    name = clean_name(request.form.get("name", ""))
     if request.method == "POST":
         p1, p2 = request.form.get("p1", ""), request.form.get("p2", "")
-        if len(p1) < 6:
-            err = "Le mot de passe doit faire au moins 6 caractères."
-        elif p1 != p2:
-            err = "Les deux mots de passe ne correspondent pas."
+        if not name:
+            err = "Choisissez un nom pour votre compte."
         else:
-            cc.write_json(AUTH_FILE, {"admin": generate_password_hash(p1)})
-            session.permanent = True
-            session["ok"] = True
+            err = _check_password(p1)
+        if not err and p1 != p2:
+            err = "Les deux mots de passe ne correspondent pas."
+        if not err:
+            u = {"name": name, "hash": generate_password_hash(p1), "role": "admin", "gen": 0}
+            save_users({user_key(name): u})
+            _open_session(user_key(name), u)
             return redirect(url_for("systeme") if os.path.exists(cc.AP_FILE) else url_for("index"))
-    return render_template("setup.html", err=err)
+    return render_template("setup.html", err=err, name=name)
 
 
 @app.route("/connexion", methods=["GET", "POST"])
@@ -133,18 +219,22 @@ def login():
     if not has_password():
         return redirect(url_for("setup"))
     err = None
+    users = load_users()
+    name = clean_name(request.form.get("name", ""))
     if request.method == "POST":
-        h = (cc.read_json(AUTH_FILE, {}) or {}).get("admin", "")
-        if check_password_hash(h, request.form.get("p", "")):
-            session.permanent = True
-            session["ok"] = True
+        k = user_key(name)
+        if not k and len(users) == 1:  # un seul compte : le nom est facultatif
+            k = next(iter(users))
+        u = users.get(k)
+        if u and check_password_hash(u["hash"], request.form.get("p", "")):
+            _open_session(k, u)
             nxt = request.args.get("next") or "/"
-            if os.path.exists(cc.AP_FILE) and nxt == "/":
+            if os.path.exists(cc.AP_FILE) and nxt == "/" and u.get("role") == "admin":
                 nxt = url_for("systeme")  # Wi-Fi perdu : directement au choix du réseau
             return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else "/")
         time.sleep(1)
-        err = "Mot de passe incorrect."
-    return render_template("login.html", err=err)
+        err = "Nom ou mot de passe incorrect."
+    return render_template("login.html", err=err, name=name, single=len(users) == 1)
 
 
 @app.route("/deconnexion")
@@ -166,13 +256,20 @@ def index():
     photos = cc.list_photos(album)[::-1]  # plus récentes d'abord
     s = cc.load_settings()
     counts = {a: len(cc.list_photos(a)) for a in albums}
+    o, me = owners(), current_user()
+    users = load_users()
+    by = {}
+    for p in photos:
+        k = o.get(album + "/" + p)
+        by[p] = {"name": (users.get(k) or {}).get("name", "") if k else "",
+                 "mine": can_edit(me, album, p, o)}
     return render_template("index.html", albums=albums, album=album, photos=photos,
-                           counts=counts, diffuses=s.get("albums") or [],
+                           counts=counts, diffuses=s.get("albums") or [], by=by,
                            heic=True)
 
 
 @app.route("/reglages", methods=["GET", "POST"])
-@login_required
+@admin_required
 def reglages():
     s = cc.load_settings()
     if request.method == "POST":
@@ -243,7 +340,7 @@ def _current_wifi():
 
 
 @app.route("/systeme")
-@login_required
+@admin_required
 def systeme():
     du = shutil.disk_usage(cc.DATA_DIR)
     n = sum(len(cc.list_photos(a)) for a in cc.list_albums())
@@ -400,9 +497,12 @@ def api_upload():
     album = cc.safe_name(request.form.get("album", "")) or cc.DEFAULT_ALBUM
     os.makedirs(os.path.join(cc.PHOTOS_DIR, album), exist_ok=True)
     ok, errors = [], []
+    me = current_user()
     for fs in request.files.getlist("photos"):
         try:
-            ok.append(process_upload(fs, album))
+            name = process_upload(fs, album)
+            _update_owners(lambda o: o.__setitem__(album + "/" + name, me["key"]))
+            ok.append(name)
         except Exception as e:
             errors.append({"file": fs.filename, "error": str(e)[:200]})
     _poke()
@@ -412,16 +512,19 @@ def api_upload():
 @app.route("/api/photos", methods=["POST"])
 @login_required
 def api_photos():
-    """Actions groupées : supprimer / déplacer / masquer."""
+    """Actions groupées : supprimer / déplacer / masquer. Un membre n'agit que sur
+    les photos qu'il a ajoutées ; un administrateur sur toutes."""
     d = request.get_json(force=True, silent=True) or {}
     album = _album_or_404(d.get("album", ""))
     names = [cc.safe_name(n, 200) for n in d.get("names", [])]
     action = d.get("action")
     target = cc.safe_name(d.get("target", ""))
-    done = 0
+    me = current_user()
+    o = owners()
+    done = []
     for n in names:
         src = os.path.join(cc.PHOTOS_DIR, album, n)
-        if not os.path.isfile(src):
+        if not os.path.isfile(src) or not can_edit(me, album, n, o):
             continue
         th = os.path.join(cc.THUMBS_DIR, album, n)
         if action == "delete":
@@ -430,6 +533,8 @@ def api_photos():
             os.makedirs(os.path.join(cc.HIDDEN_DIR, album), exist_ok=True)
             os.replace(src, os.path.join(cc.HIDDEN_DIR, album, n))
         elif action == "move" and target and target != album:
+            if os.path.exists(os.path.join(cc.PHOTOS_DIR, target, n)):
+                continue
             os.makedirs(os.path.join(cc.PHOTOS_DIR, target), exist_ok=True)
             os.replace(src, os.path.join(cc.PHOTOS_DIR, target, n))
             if os.path.exists(th):
@@ -439,9 +544,17 @@ def api_photos():
             continue
         if os.path.exists(th):
             os.unlink(th)
-        done += 1
+        done.append(n)
+
+    def upd(o):
+        for n in done:
+            k = o.pop(album + "/" + n, None)
+            if k and action == "move":
+                o[target + "/" + n] = k
+    if done and action != "hide":
+        _update_owners(upd)
     _poke()
-    return jsonify(done=done)
+    return jsonify(done=len(done))
 
 
 @app.route("/api/albums", methods=["POST"])
@@ -453,6 +566,8 @@ def api_albums():
     if not name:
         return jsonify(error="nom invalide"), 400
     p = os.path.join(cc.PHOTOS_DIR, name)
+    if action != "create" and not current_user()["admin"]:
+        return jsonify(error="réservé aux administrateurs"), 403
     if action == "create":
         os.makedirs(p, exist_ok=True)
     elif action == "rename":
@@ -463,6 +578,7 @@ def api_albums():
         tp = os.path.join(cc.THUMBS_DIR, name)
         if os.path.isdir(tp):
             os.rename(tp, os.path.join(cc.THUMBS_DIR, new))
+        _update_owners(lambda o: _rename_prefix(o, name, new))
         s = cc.load_settings()
         if name in (s.get("albums") or []):
             s["albums"] = [new if a == name else a for a in s["albums"]]
@@ -472,12 +588,20 @@ def api_albums():
         if os.path.isdir(p):
             shutil.rmtree(p)
             shutil.rmtree(os.path.join(cc.THUMBS_DIR, name), ignore_errors=True)
+            _update_owners(lambda o: _rename_prefix(o, name, None))
         if not cc.list_albums():
             os.makedirs(os.path.join(cc.PHOTOS_DIR, cc.DEFAULT_ALBUM), exist_ok=True)
     else:
         return jsonify(error="action inconnue"), 400
     _poke()
     return jsonify(ok=True, album=name)
+
+
+def _rename_prefix(o, old, new):
+    for k in [k for k in o if k.startswith(old + "/")]:
+        v = o.pop(k)
+        if new:
+            o[new + k[len(old):]] = v
 
 
 # --------------------------------------------------------------------------
@@ -502,6 +626,8 @@ def api_control():
     d = request.get_json(force=True, silent=True) or {}
     cmd = d.get("cmd")
     if cmd == "hide":
+        if not current_user()["admin"]:
+            return jsonify(error="réservé aux administrateurs"), 403
         cur = cc.read_json(cc.CURRENT_FILE, {}) or {}
         if cur.get("album") and cur.get("photo"):
             src = os.path.join(cc.PHOTOS_DIR, cur["album"], cur["photo"])
@@ -524,7 +650,7 @@ def _run_detached(args):
 
 
 @app.route("/api/system", methods=["POST"])
-@login_required
+@admin_required
 def api_system():
     d = request.get_json(force=True, silent=True) or {}
     action = d.get("action")
@@ -551,16 +677,81 @@ def api_system():
         cc.atomic_write(os.path.join(cc.CONFIG_DIR, "timezone"), tz + "\n")
         subprocess.run(["timedatectl", "set-timezone", tz], timeout=10)
         return jsonify(ok=True)
-    if action == "password":
-        p = d.get("password", "")
-        if len(p) < 6:
-            return jsonify(error="6 caractères minimum"), 400
-        cc.write_json(AUTH_FILE, {"admin": generate_password_hash(p)})
-        return jsonify(ok=True)
     if action in ("reboot", "poweroff"):
         _run_detached(["systemctl", action])
         return jsonify(ok=True)
     return jsonify(error="action inconnue"), 400
+
+
+# --------------------------------------------------------------------------
+# Comptes
+# --------------------------------------------------------------------------
+@app.route("/comptes")
+@login_required
+def comptes():
+    users = load_users()
+    o = owners()
+    n = {}
+    for v in o.values():
+        n[v] = n.get(v, 0) + 1
+    rows = sorted(({"key": k, "name": u["name"], "role": u.get("role", "membre"), "n": n.get(k, 0)}
+                   for k, u in users.items()), key=lambda r: (r["role"] != "admin", r["name"].casefold()))
+    return render_template("comptes.html", users=rows)
+
+
+@app.route("/api/users", methods=["POST"])
+@login_required
+def api_users():
+    d = request.get_json(force=True, silent=True) or {}
+    action = d.get("action")
+    me = current_user()
+    with _lock:
+        users = load_users()
+        key = user_key(d.get("name", "")) or me["key"]
+        if key != me["key"] and not me["admin"]:
+            return jsonify(error="réservé aux administrateurs"), 403
+        if action == "add":
+            if not me["admin"]:
+                return jsonify(error="réservé aux administrateurs"), 403
+            name = clean_name(d.get("name", ""))
+            if not name:
+                return jsonify(error="nom manquant"), 400
+            if user_key(name) in users:
+                return jsonify(error="ce nom existe déjà"), 400
+            err = _check_password(d.get("password", ""))
+            if err:
+                return jsonify(error=err), 400
+            users[user_key(name)] = {"name": name, "hash": generate_password_hash(d["password"]),
+                                     "role": d.get("role") if d.get("role") in ROLES else "membre",
+                                     "gen": 0}
+        elif key not in users:
+            return jsonify(error="compte inconnu"), 404
+        elif action == "password":
+            err = _check_password(d.get("password", ""))
+            if err:
+                return jsonify(error=err), 400
+            u = users[key]
+            u["hash"] = generate_password_hash(d["password"])
+            u["gen"] = u.get("gen", 0) + 1  # déconnecte les autres sessions du compte
+        elif action in ("role", "delete"):
+            if not me["admin"]:
+                return jsonify(error="réservé aux administrateurs"), 403
+            role = d.get("role") if action == "role" else None
+            if action == "role" and role not in ROLES:
+                return jsonify(error="rôle inconnu"), 400
+            admins = [k for k, u in users.items() if u.get("role") == "admin"]
+            if admins == [key] and role != "admin":
+                return jsonify(error="il faut garder au moins un administrateur"), 400
+            if action == "delete":
+                del users[key]  # ses photos restent ; seuls les administrateurs pourront les gérer
+            else:
+                users[key]["role"] = role
+        else:
+            return jsonify(error="action inconnue"), 400
+        save_users(users)
+    if key == me["key"] and key in users:
+        _open_session(key, users[key])  # garder sa propre session ouverte
+    return jsonify(ok=True)
 
 
 @app.template_filter("go")
