@@ -3,9 +3,14 @@
 #   cadre-wifi daemon               applique cadre.txt puis surveille la connexion ;
 #                                   sans réseau, ouvre le point d'accès "Cadre-Photo-Setup"
 #   cadre-wifi connect SSID [MDP]   se connecte à un réseau (appelé par l'interface web)
+#
+# Réseaux connus (profils NetworkManager, tous en connexion automatique) :
+#   cadre-wifi, cadre-wifi-2, cadre-wifi-3   WIFI_NOM, WIFI_NOM_2, WIFI_NOM_3 de cadre.txt
+#   cadre-net-XXXXXXXX                       réseaux choisis dans l'interface web (5 au plus)
 set -u
-CONF=/boot/firmware/cadre.txt
-RUN=/run/cadre
+CONF="${CADRE_BOOT_CONF:-/boot/firmware/cadre.txt}"
+RUN="${CADRE_RUN:-/run/cadre}"
+STATE="${CADRE_DATA:-/data}/config"
 AP_CON=cadre-setup
 IFACE=wlan0
 mkdir -p "$RUN"
@@ -39,24 +44,43 @@ set_country() {
   nmcli radio wifi on 2>/dev/null || true
 }
 
-add_or_update() {  # add_or_update SSID MDP [hidden]
-  local ssid="$1" psk="$2" name="cadre-wifi"
+WEB_MAX=5
+
+add_or_update() {  # add_or_update NOM_PROFIL SSID MDP PRIORITÉ
+  local name="$1" ssid="$2" psk="$3" prio="$4"
   nmcli con delete "$name" >/dev/null 2>&1
   local args=(con add type wifi ifname "$IFACE" con-name "$name" ssid "$ssid"
-              connection.autoconnect yes connection.autoconnect-priority 10 802-11-wireless.hidden yes)
+              connection.autoconnect yes connection.autoconnect-priority "$prio" 802-11-wireless.hidden yes)
   if [ -n "$psk" ]; then args+=(wifi-sec.key-mgmt wpa-psk wifi-sec.psk "$psk"); fi
   nmcli "${args[@]}" >/dev/null
 }
 
-apply_conf() {
-  local ssid psk sig
-  ssid="$(conf WIFI_NOM)"; psk="$(conf WIFI_MOT_DE_PASSE)"
-  [ -z "$ssid" ] && return 0
-  sig="$(printf '%s\n%s' "$ssid" "$psk" | sha256sum | cut -c1-16)"
-  if [ "$(cat /data/config/.wifi-conf 2>/dev/null)" != "$sig" ] || ! nmcli -t -f NAME con show | grep -qx cadre-wifi; then
-    log "Wi-Fi depuis cadre.txt : $ssid"
-    add_or_update "$ssid" "$psk" && echo "$sig" > /data/config/.wifi-conf
-  fi
+apply_conf() {  # WIFI_NOM, WIFI_NOM_2, WIFI_NOM_3 (+ mots de passe) → profils cadre-wifi[-N]
+  local n suf ssid psk sig name
+  for n in 1 2 3; do
+    suf=""; [ "$n" != 1 ] && suf="_$n"
+    name="cadre-wifi${suf/_/-}"
+    ssid="$(conf "WIFI_NOM$suf")"; psk="$(conf "WIFI_MOT_DE_PASSE$suf")"
+    [ -z "$ssid" ] && continue
+    sig="$(printf '%s\n%s' "$ssid" "$psk" | sha256sum | cut -c1-16)"
+    if [ "$(cat "$STATE/.wifi-conf$suf" 2>/dev/null)" != "$sig" ] || ! nmcli -t -f NAME con show | grep -qx "$name"; then
+      log "Wi-Fi depuis cadre.txt : $ssid"
+      add_or_update "$name" "$ssid" "$psk" $((11 - n)) && echo "$sig" > "$STATE/.wifi-conf$suf"
+    fi
+  done
+}
+
+web_name() { printf 'cadre-net-%s' "$(printf '%s' "$1" | sha256sum | cut -c1-8)"; }
+
+prune_web() {  # garde les $WEB_MAX réseaux de l'interface web utilisés le plus récemment
+  nmcli -t -f TIMESTAMP,NAME con show 2>/dev/null | grep ':cadre-net-' | sort -t: -k1,1nr \
+    | tail -n +$((WEB_MAX + 1)) | cut -d: -f2- | while IFS= read -r c; do
+      log "réseau oublié : $c"; nmcli con delete "$c" >/dev/null 2>&1
+    done
+}
+
+up_known() {  # laisse NetworkManager choisir le meilleur réseau connu à portée
+  nmcli dev connect "$IFACE" >/dev/null 2>&1
 }
 
 scan() {
@@ -101,23 +125,30 @@ wait_connected() {  # wait_connected SECONDES
 }
 
 case "${1:-daemon}" in
+  apply)  # applique seulement les Wi-Fi de cadre.txt (tests, dépannage)
+    apply_conf
+    ;;
   connect)
     ssid="${2:-}"; psk="${3:-}"
     [ -z "$ssid" ] && exit 1
     date +%s > "$RUN/connecting"
     ap_stop; sleep 2
-    add_or_update "$ssid" "$psk"
-    if nmcli con up cadre-wifi >/dev/null 2>&1 && wait_connected 20; then
+    name="$(web_name "$ssid")"
+    add_or_update "$name" "$ssid" "$psk" 20
+    if nmcli con up "$name" >/dev/null 2>&1 && wait_connected 20; then
       log "connecté à $ssid"
+      prune_web
     else
       log "connexion à $ssid impossible"
+      nmcli con delete "$name" >/dev/null 2>&1  # mauvais mot de passe : on ne le garde pas
+      up_known &
     fi
     rm -f "$RUN/connecting"
     ;;
   daemon)
     rm -f "$RUN/ap-mode" "$RUN/connecting"
     for _ in $(seq 30); do nmcli general status >/dev/null 2>&1 && break; sleep 1; done
-    if has_wifi; then set_country; apply_conf; nmcli con up cadre-wifi >/dev/null 2>&1 & fi
+    if has_wifi; then set_country; apply_conf; up_known & fi
     # délai de grâce : Ethernet / Wi-Fi connu
     grace="$(conf DELAI_POINT_ACCES)"; grace="${grace:-60}"
     wait_connected "$grace" && log "réseau OK"
@@ -140,7 +171,7 @@ case "${1:-daemon}" in
       if [ $(( $(date +%s) - ap_since )) -gt 300 ] && [ "$(ap_clients)" = 0 ]; then
         log "nouvel essai des réseaux connus"
         ap_stop
-        nmcli con up cadre-wifi >/dev/null 2>&1 &
+        up_known &
         wait_connected 45 || true
         ap_since=$(date +%s)
         continue

@@ -34,6 +34,8 @@ WIFI_MOT_DE_PASSE=mot-de-passe-du-wifi
 
 Enregistrez, puis éjectez la carte proprement.
 
+Plusieurs réseaux sont possibles avec `WIFI_NOM_2` / `WIFI_MOT_DE_PASSE_2` et `WIFI_NOM_3` / `WIFI_MOT_DE_PASSE_3` : le cadre se connecte à celui qui est à portée. Les réseaux choisis ensuite depuis l'interface web s'ajoutent à ceux-ci (les 5 derniers sont gardés).
+
 Autres options dans le même fichier : nom du cadre, fuseau horaire, SSH, racine en lecture seule.
 
 Avec un câble Ethernet branché, il n'y a rien à renseigner.
@@ -44,7 +46,7 @@ Insérez la carte, branchez l'écran HDMI, puis l'alimentation. Le premier déma
 
 L'écran affiche ensuite un accueil avec l'adresse du cadre, par exemple `http://cadre-4f2a.local`, son adresse IP et un QR code.
 
-**Sans réseau** : au bout d'une minute environ, le cadre ouvre un Wi-Fi **Cadre-Photo-Setup** et l'écran affiche deux QR codes. Le premier connecte votre téléphone à ce Wi-Fi, le second ouvre la page `http://10.42.0.1` où vous choisissez votre box. Il faut d'abord créer le compte administrateur.
+**Sans réseau** : au bout d'une minute environ, le cadre ouvre un Wi-Fi **Cadre-Photo-Setup** et l'écran affiche deux QR codes. Le premier connecte votre téléphone à ce Wi-Fi, le second ouvre la page `http://10.42.0.1` où vous choisissez votre box. Il faut d'abord créer le compte administrateur. Si le cadre perd son Wi-Fi alors qu'il a déjà des photos (box changée, déménagement), il ouvre ce même réseau et les photos continuent de défiler avec un encart « Wi-Fi perdu » et son QR code.
 
 ### 5. Ajouter des photos
 

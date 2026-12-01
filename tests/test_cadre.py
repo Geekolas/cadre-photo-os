@@ -52,6 +52,24 @@ def test_compose():
     print("ok compose")
 
 
+def test_ap_banner():
+    # photos présentes + Wi-Fi perdu : la photo reste affichée avec l'encart de reconnexion
+    os.makedirs(cc.RUN_DIR, exist_ok=True)
+    assert slideshow.ap_ssid() is None
+    open(cc.AP_FILE, "w").write('{"ssid": "Cadre-Photo-Setup"}')
+    try:
+        assert slideshow.ap_ssid() == "Cadre-Photo-Setup"
+        for size in ((800, 480), (480, 800), (1920, 1080)):
+            im = Image.new("RGB", size, (200, 0, 0))
+            out = slideshow.draw_ap_banner(im, "Cadre-Photo-Setup")
+            assert out.size == size
+            assert out.getpixel((size[0] - 2, size[1] - 2)) == (200, 0, 0)  # photo visible
+            assert out.getpixel((size[1] // 60 + 3, size[1] // 60 + 3)) != (200, 0, 0)  # encart
+    finally:
+        os.unlink(cc.AP_FILE)
+    print("ok encart wifi")
+
+
 def test_playlist():
     cc.ensure_dirs()
     a = os.path.join(cc.PHOTOS_DIR, "A")
@@ -134,11 +152,15 @@ def test_web():
     open(cc.AP_FILE, "w").write('{"ssid": "Cadre-Photo-Setup"}')
     r = c.get("/generate_204", headers={"Host": "connectivitycheck.gstatic.com"})
     assert r.status_code == 302 and r.location.startswith("http://10.42.0.1")
+    # Wi-Fi perdu avec un mot de passe déjà défini : après connexion, page du choix du réseau
+    c.get("/deconnexion")
+    r = c.post("/connexion", data={"p": "secret1"}, headers={"Host": "10.42.0.1"})
+    assert r.status_code == 302 and r.location.endswith("/systeme"), r.location
     os.unlink(cc.AP_FILE)
     c.get("/deconnexion")
     assert c.get("/").status_code == 302
     r = c.post("/connexion", data={"p": "secret1"})  # un seul compte : nom facultatif
-    assert r.status_code == 302
+    assert r.status_code == 302 and not r.location.endswith("/systeme")
     print("ok web")
 
 
@@ -226,10 +248,40 @@ def test_boot_conf():
     print("ok cadre.txt")
 
 
+def test_wifi_multi():
+    # plusieurs Wi-Fi dans cadre.txt : un profil NetworkManager par réseau (nmcli simulé)
+    d = os.path.join(TMP, "wifi")
+    bindir = os.path.join(d, "bin")
+    os.makedirs(bindir)
+    os.makedirs(os.path.join(d, "data", "config"))
+    log = os.path.join(d, "nmcli.log")
+    fake = os.path.join(bindir, "nmcli")
+    with open(fake, "w") as f:
+        f.write('#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s"\n' % log)
+    os.chmod(fake, 0o755)
+    conf = os.path.join(d, "cadre.txt")
+    with open(conf, "w", encoding="utf-8") as f:
+        f.write("WIFI_NOM=Maison\r\nWIFI_MOT_DE_PASSE=secret1\r\n"
+                "#WIFI_NOM_2=Ignoré\r\nWIFI_NOM_3=Chez Mamie\r\nWIFI_MOT_DE_PASSE_3=\"m d p\"\r\n")
+    env = dict(os.environ, PATH=bindir + os.pathsep + os.environ["PATH"], CADRE_BOOT_CONF=conf,
+               CADRE_RUN=os.path.join(d, "run"), CADRE_DATA=os.path.join(d, "data"))
+    script = os.path.join(ROOT, "rootfs/usr/local/sbin/cadre-wifi")
+    subprocess.run(["bash", script, "apply"], env=env, check=True)
+    adds = [line for line in open(log, encoding="utf-8").read().splitlines() if line.startswith("con add")]
+    assert len(adds) == 2, adds
+    assert "con-name cadre-wifi ssid Maison" in adds[0] and "wifi-sec.psk secret1" in adds[0], adds[0]
+    assert "autoconnect-priority 10" in adds[0]
+    assert "con-name cadre-wifi-3 ssid Chez Mamie" in adds[1] and "wifi-sec.psk m d p" in adds[1], adds[1]
+    assert "autoconnect-priority 8" in adds[1]
+    print("ok plusieurs wifi")
+
+
 if __name__ == "__main__":
     try:
         test_boot_conf()
+        test_wifi_multi()
         test_compose()
+        test_ap_banner()
         test_playlist()
         test_slideshow_run()
         test_web()

@@ -332,6 +332,45 @@ def qr_image(data, px):
     return img.resize((px, px), Image.NEAREST)
 
 
+def ap_ssid():
+    """Nom du Wi-Fi de configuration si le point d'accès est ouvert, sinon None."""
+    if not os.path.exists(cc.AP_FILE):
+        return None
+    return (cc.read_json(cc.AP_FILE, {}) or {}).get("ssid") or "Cadre-Photo-Setup"
+
+
+def draw_ap_banner(canvas, ssid):
+    """Encart affiché sur les photos quand le cadre a perdu son Wi-Fi :
+    QR code du Wi-Fi de configuration + marche à suivre."""
+    W, H = canvas.size
+    unit = max(12, H // 30)
+    pad = unit // 2
+    qsize = max(80, int(min(W, H) * 0.22))
+    small = font(int(unit * 0.8))
+    bold = font(int(unit * 0.95), bold=True)
+    lines = [(bold, "Wi-Fi perdu"),
+             (small, "1. Scannez ou connectez-vous"),
+             (small, "   au Wi-Fi « %s »" % ssid),
+             (small, "2. Ouvrez http://10.42.0.1")]
+    d = ImageDraw.Draw(canvas)
+    tw = max(d.textlength(t, font=f) for f, t in lines)
+    lh = int(unit * 1.25)
+    qr = qr_image("WIFI:T:nopass;S:%s;;" % ssid.replace(";", "\\;"), qsize)
+    bw = int(tw) + 2 * pad + ((qsize + pad) if qr is not None else 0)
+    bh = max(qsize if qr is not None else 0, lh * len(lines)) + 2 * pad
+    panel = Image.new("RGB", (bw, bh), (20, 24, 32))
+    canvas.paste(panel, (pad, pad))
+    x = pad * 2
+    if qr is not None:
+        canvas.paste(qr, (x, pad * 2))
+        x += qsize + pad
+    y = pad * 2 + max(0, (bh - 2 * pad - lh * len(lines)) // 2)
+    for f, t in lines:
+        d.text((x, y), t, font=f, fill=(255, 255, 255))
+        y += lh
+    return canvas
+
+
 def network_info():
     host = socket.gethostname()
     ips = []
@@ -582,6 +621,9 @@ def main():
                 try:
                     frame = compose_photo(path, size, s)
                     frame = draw_overlays(frame, s, cc.caption_from_name(p[1]))
+                    ssid = ap_ssid()
+                    if ssid:  # Wi-Fi perdu : on garde les photos mais on indique comment reconnecter
+                        frame = draw_ap_banner(frame, ssid)
                     current = p
                     break
                 except Exception as e:
@@ -620,6 +662,7 @@ def main():
         if n == 0:
             interval = 10  # écran d'accueil : on revérifie souvent (nouvelles photos, IP)
         t_end = time.time() + interval
+        ap_was = os.path.exists(cc.AP_FILE)
         while True:
             if backend.poll_quit():
                 return
@@ -652,6 +695,8 @@ def main():
                 break
             if not in_schedule(s):
                 break
+            if os.path.exists(cc.AP_FILE) != ap_was:
+                break  # Wi-Fi perdu ou retrouvé : on met l'écran à jour tout de suite
             time.sleep(0.25)
 
 

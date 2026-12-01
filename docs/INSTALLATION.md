@@ -87,6 +87,8 @@ Imager vous demande ensuite si vous voulez **personnaliser le système** (*OS cu
 5. Enregistrez (Ctrl+S sur Windows, Cmd+S sur Mac), en gardant le même nom de fichier.
 6. **Éjectez la carte proprement** avant de la retirer : sous Windows, clic droit sur bootfs puis Éjecter ; sur Mac, la flèche ⏏ à côté de bootfs.
 
+> **Plusieurs Wi-Fi** (maison, résidence secondaire, partage de connexion du téléphone…) : faites de même avec les lignes `WIFI_NOM_2` / `WIFI_MOT_DE_PASSE_2` et `WIFI_NOM_3` / `WIFI_MOT_DE_PASSE_3`. Le cadre se connecte à celui qui est à portée.
+
 > Dans le même fichier, vous pouvez aussi donner un nom à votre cadre, par exemple `NOM_CADRE=cadre-salon`. Il sera alors joignable à l'adresse `http://cadre-salon.local`.
 
 ---
@@ -176,7 +178,7 @@ L'onglet **Système** permet de changer de Wi-Fi, de renommer le cadre, de redé
 
 - **Débrancher le cadre** : vos photos ne risquent rien. Pour plus de sécurité, utilisez quand même **Système**, puis **Éteindre**, et attendez 20 secondes avant de débrancher.
 - **Rallumer** : rebranchez simplement l'alimentation.
-- **Déménager le cadre ou changer de box** : si le cadre ne trouve plus son Wi-Fi, il ouvre de lui-même le réseau « Cadre-Photo-Setup » (voir l'étape 5).
+- **Déménager le cadre ou changer de box** : si le cadre ne trouve plus son Wi-Fi, il ouvre de lui-même le réseau « Cadre-Photo-Setup » au bout d'une minute environ. Les photos continuent de défiler, avec en haut à gauche un encart « Wi-Fi perdu » et son QR code : scannez-le, la page du cadre s'ouvre, connectez-vous avec un compte administrateur et choisissez la nouvelle box. Vous pouvez aussi renseigner le nouveau Wi-Fi dans `cadre.txt` depuis un ordinateur : il est relu à chaque démarrage.
 - **Offrir le cadre avec des photos** : ajoutez les photos chez vous, puis le destinataire configure son Wi-Fi avec « Cadre-Photo-Setup ».
 
 ---

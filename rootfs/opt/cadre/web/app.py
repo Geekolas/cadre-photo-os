@@ -229,6 +229,8 @@ def login():
         if u and check_password_hash(u["hash"], request.form.get("p", "")):
             _open_session(k, u)
             nxt = request.args.get("next") or "/"
+            if os.path.exists(cc.AP_FILE) and nxt == "/" and u.get("role") == "admin":
+                nxt = url_for("systeme")  # Wi-Fi perdu : directement au choix du réseau
             return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else "/")
         time.sleep(1)
         err = "Nom ou mot de passe incorrect."
