@@ -560,6 +560,18 @@ class Playlist:
         self.pos = len(self.history) - 1
         return p
 
+    def jump(self, p, s):
+        """Affiche tout de suite la photo p (choisie dans l'interface web) ; le diaporama
+        reprend ensuite à partir d'elle. "Précédente" ramène à la photo d'avant."""
+        self.history = (self.history[:self.pos + 1] + [p])[-200:]
+        self.pos = len(self.history) - 1
+        if p in self.deck:
+            self.deck.remove(p)  # pas de répétition juste après
+        if s.get("order", "random") != "random" and p in self.known:
+            allp = sorted(self.known, key=self._key(s))
+            self.deck = allp[allp.index(p) + 1:]  # ordre chronologique / par nom : on continue après elle
+        return p
+
     def prev(self):
         if self.pos > 0:
             self.pos -= 1
@@ -581,6 +593,18 @@ def in_schedule(s, now=None):
     if on <= off:
         return on <= t < off
     return t >= on or t < off  # plage qui passe minuit
+
+
+def parse_show(cmd):
+    """"show:["album", "photo"]" → (album, photo) si la photo existe, sinon None."""
+    try:
+        album, name = json.loads(cmd[5:])
+        album, name = cc.safe_name(album), cc.safe_name(name, 200)
+    except (ValueError, TypeError):
+        return None
+    if album and name and os.path.isfile(os.path.join(cc.PHOTOS_DIR, album, name)):
+        return (album, name)
+    return None
 
 
 def read_cmd():
@@ -637,6 +661,7 @@ def main():
     s = cc.load_settings()
     current = None
     show_next = "next"
+    requested = None  # photo demandée depuis l'interface web
 
     while True:
         # réglages relus à chaud
@@ -669,12 +694,15 @@ def main():
         rot = int(s.get("rotation", 0) or 0)
         size = logical_size(phys, rot)
         frame = None
-        if n == 0:
+        if n == 0 and not requested:
             current = None
             frame = compose_welcome(size, s, 0)
         else:
-            for _ in range(min(n, 20)):  # on saute les photos illisibles
-                p = pl.prev() if show_next == "prev" else pl.next(s)
+            for _ in range(min(max(n, 1), 20)):  # on saute les photos illisibles
+                if requested:
+                    p, requested = pl.jump(requested, s), None
+                else:
+                    p = pl.prev() if show_next == "prev" else pl.next(s)
                 if p is None:
                     break
                 path = os.path.join(cc.PHOTOS_DIR, p[0], p[1])
@@ -736,8 +764,17 @@ def main():
             if cmd == "prev":
                 show_next = "prev"
                 break
+            if cmd and cmd.startswith("show:"):
+                requested = parse_show(cmd)
+                if requested:
+                    break
             if cmd in ("pause", "resume", "toggle"):
+                was = paused
                 paused = (cmd == "pause") or (cmd == "toggle" and not paused)
+                if was and not paused:
+                    # reprise : la photo reste affichée une durée complète (le temps passé
+                    # en pause, ou depuis un changement forcé pendant la pause, ne compte pas)
+                    t_end = time.time() + interval
                 if current:
                     cc.write_json(cc.CURRENT_FILE, {
                         "album": current[0], "photo": current[1], "paused": paused,

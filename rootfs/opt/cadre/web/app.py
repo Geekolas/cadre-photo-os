@@ -803,6 +803,15 @@ def api_control():
                 os.makedirs(os.path.join(cc.HIDDEN_DIR, cur["album"]), exist_ok=True)
                 os.replace(src, os.path.join(cc.HIDDEN_DIR, cur["album"], cur["photo"]))
         cmd = "reload"
+    if cmd == "show":
+        # afficher tout de suite une photo choisie dans la galerie (tout compte connecté,
+        # comme suivante / précédente / pause)
+        album = _album_or_404(d.get("album", ""))
+        name = cc.safe_name(d.get("photo", ""), 200)
+        if not name or not os.path.isfile(os.path.join(cc.PHOTOS_DIR, album, name)):
+            return jsonify(error="photo introuvable"), 404
+        _poke("show:" + json.dumps([album, name]))
+        return jsonify(ok=True)
     if cmd not in ("next", "prev", "pause", "resume", "toggle", "reload"):
         return jsonify(error="commande inconnue"), 400
     _poke(cmd)
