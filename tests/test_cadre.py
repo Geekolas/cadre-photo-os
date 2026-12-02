@@ -87,6 +87,21 @@ def test_playlist():
     names = [pl.next(s)[1] for _ in range(5)]
     assert names == sorted(names)
     assert pl.prev()[1] == names[3]
+    # photo choisie dans l'interface : affichée tout de suite, puis on continue après elle
+    assert pl.jump(("A", names[1]), s)[1] == names[1]
+    assert pl.next(s)[1] == names[2]
+    assert pl.prev()[1] == names[1] and pl.prev()[1] == names[3]
+    s["order"] = "random"
+    pl = slideshow.Playlist()
+    pl.scan(s)
+    pl.next(s)
+    pl.jump(("A", names[4]), s)
+    after = [pl.next(s) for _ in range(len(pl.deck))]
+    assert ("A", names[4]) not in after, "pas de répétition juste après"
+    assert slideshow.parse_show('show:["A", "%s"]' % names[0]) == ("A", names[0])
+    assert slideshow.parse_show('show:["A", "absente.jpg"]') is None
+    assert slideshow.parse_show('show:["..", "etc/passwd"]') is None
+    assert slideshow.parse_show("show:{") is None
     assert slideshow.in_schedule({"schedule_enabled": True, "schedule_on": "22:00", "schedule_off": "06:00"},
                                  __import__("datetime").datetime(2026, 1, 1, 23, 0))
     assert not slideshow.in_schedule({"schedule_enabled": True, "schedule_on": "07:00", "schedule_off": "23:00"},
@@ -142,6 +157,14 @@ def test_web():
     assert c.get("/systeme").status_code == 200
     assert c.post("/api/control", json={"cmd": "next"}, headers=H).status_code == 200
     assert open(cc.CMD_FILE).read() == "next"
+    r = c.post("/api/control", json={"cmd": "show", "album": "Vacances 2026", "photo": name}, headers=H)
+    assert r.status_code == 200, r.data
+    assert slideshow.parse_show(open(cc.CMD_FILE).read()) == ("Vacances 2026", name)
+    assert c.post("/api/control", json={"cmd": "show", "album": "Vacances 2026", "photo": "x.jpg"},
+                  headers=H).status_code == 404
+    assert c.post("/api/control", json={"cmd": "show", "album": "Inconnu", "photo": name},
+                  headers=H).status_code == 404
+    assert c.get("/photo/Vacances%202026/" + name).status_code == 200
     r = c.post("/api/albums", json={"action": "rename", "name": "Vacances 2026", "new": "Été"}, headers=H)
     assert r.status_code == 200 and cc.load_settings()["albums"] == ["Été"]
     r = c.post("/api/photos", json={"action": "delete", "album": "Été", "names": [name]}, headers=H)
@@ -214,6 +237,8 @@ def test_users():
     r = m.post("/api/photos", json={"action": "delete", "album": "Famille", "names": [pa, pm]}, headers=HM)
     assert r.get_json()["done"] == 1
     assert os.path.exists(os.path.join(cc.PHOTOS_DIR, "Famille", pa))
+    # mais peut afficher n'importe quelle photo sur le cadre, comme suivante / précédente
+    assert m.post("/api/control", json={"cmd": "show", "album": "Famille", "photo": pa}, headers=HM).status_code == 200
     assert "Famille/" + pm not in webapp.owners()
     # déplacement : le propriétaire suit la photo
     r = m.post("/api/upload", data={"album": "Famille", "photos": (jpeg(80, 60, (4, 5, 6)), "deux.jpg")},
@@ -285,6 +310,7 @@ def test_invite():
     pg = r.get_json()["ok"][0]
     assert webapp.owners()["Famille/" + pg].startswith("invite:")
     assert "· Invité" in a.get("/?album=Famille").get_data(as_text=True)
+    assert v.post("/api/control", json={"cmd": "show", "album": "Famille", "photo": pg}, headers=HV).status_code == 200
     # un autre invité ne peut pas supprimer la photo du premier
     v2 = webapp.app.test_client()
     v2.get("/invite/" + t1)

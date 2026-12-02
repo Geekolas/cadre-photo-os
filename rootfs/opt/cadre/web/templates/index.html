@@ -2,7 +2,7 @@
 {% block body %}
 {% if me.guest %}<p class="flash">Bienvenue ! Vous pouvez ajouter vos photos au cadre, et supprimer celles que vous avez ajoutées.</p>{% endif %}
 <section class="card now" id="now">
-  <img id="now-img" alt="">
+  <img id="now-img" alt="" onclick="openNow()" title="Voir la photo affichée">
   <div>
     <h2>En ce moment</h2>
     <p id="now-txt" class="muted">…</p>
@@ -53,8 +53,9 @@
   </div>
   <div class="grid">
     {% for p in photos %}
-    <figure data-name="{{ p }}" class="{{ 'mine' if by[p].mine else 'locked' }}" {% if by[p].mine %}onclick="toggleSel(this)"{% endif %}>
+    <figure data-name="{{ p }}" data-by="{{ by[p].name or '' }}" class="{{ 'mine' if by[p].mine }}" onclick="tapPhoto(this, event)">
       <img loading="lazy" src="/vignette/{{ album|urlencode }}/{{ p|urlencode }}" alt="">
+      {% if by[p].mine %}<button class="pick" title="Sélectionner" aria-label="Sélectionner"></button>{% endif %}
       <figcaption>{{ p|caption }}{% if by[p].name %} · {{ by[p].name }}{% endif %}</figcaption>
     </figure>
     {% else %}
@@ -62,14 +63,31 @@
     {% endfor %}
   </div>
 </section>
+
+<div id="viewer" class="viewer" hidden role="dialog" aria-modal="true" aria-label="Photo">
+  <div class="vbar">
+    <span id="v-txt"></span>
+    <button onclick="closeViewer()" aria-label="Fermer" title="Fermer (Échap)">✕</button>
+  </div>
+  <div class="vstage">
+    <button class="vnav" id="v-prev" onclick="step(-1)" aria-label="Photo précédente">‹</button>
+    <img id="v-img" alt="">
+    <button class="vnav" id="v-next" onclick="step(1)" aria-label="Photo suivante">›</button>
+  </div>
+  <div class="vbar">
+    <span id="v-state" class="muted"></span>
+    <button class="primary" id="v-show" onclick="showOnFrame()">📺 Afficher sur le cadre</button>
+  </div>
+</div>
 {% endblock %}
 {% block scripts %}
 <script>
 const ALBUM = {{ album|tojson }};
 async function ctl(cmd) { await api("/api/control", {cmd}); setTimeout(refreshNow, 1500); }
+let NOW = {};
 async function refreshNow() {
   try {
-    const r = await fetch("/api/now"); const j = await r.json();
+    const r = await fetch("/api/now"); const j = await r.json(); NOW = j; updState();
     const img = document.getElementById("now-img");
     if (j.photo) {
       img.src = "/vignette/" + encodeURIComponent(j.album) + "/" + encodeURIComponent(j.photo);
@@ -91,6 +109,51 @@ async function delAlbum() { if (confirm("Supprimer l'album « " + ALBUM + " » e
 function selected() { return [...document.querySelectorAll("figure.sel")].map(f => f.dataset.name); }
 function updSel() { const n = selected().length; document.getElementById("selbar").hidden = !n; document.getElementById("selcount").textContent = n + " sélectionnée(s)"; }
 function toggleSel(f) { f.classList.toggle("sel"); updSel(); }
+// Toucher une photo l'ouvre en grand ; la pastille ronde (ou toucher pendant une sélection) la sélectionne
+function tapPhoto(f, e) {
+  if (f.classList.contains("mine") && (e.target.classList.contains("pick") || selected().length)) { toggleSel(f); return; }
+  const figs = [...document.querySelectorAll(".grid figure")];
+  openViewer(figs.map(x => ({album: ALBUM, photo: x.dataset.name, by: x.dataset.by})), figs.indexOf(f));
+}
+
+// Visionneuse
+let V = {list: [], i: 0};
+const vurl = (kind, p) => "/" + kind + "/" + encodeURIComponent(p.album) + "/" + encodeURIComponent(p.photo);
+function caption(n) { const m = n.match(/^(\d{4})(\d\d)(\d\d)-/); return m ? m[3] + "/" + m[2] + "/" + m[1] : n; }
+function openViewer(list, i) { V = {list, i}; document.getElementById("viewer").hidden = false; document.body.style.overflow = "hidden"; render(); }
+function openNow() { if (NOW.photo) openViewer([{album: NOW.album, photo: NOW.photo}], 0); }
+function closeViewer() { document.getElementById("viewer").hidden = true; document.body.style.overflow = ""; }
+function step(d) { const k = V.i + d; if (k >= 0 && k < V.list.length) { V.i = k; render(); } }
+function render() {
+  const p = V.list[V.i], img = document.getElementById("v-img");
+  img.src = vurl("vignette", p);  // la vignette d'abord, la photo en grand dès qu'elle est chargée
+  const full = new Image(); full.onload = () => { if (V.list[V.i] === p) img.src = full.src; }; full.src = vurl("photo", p);
+  document.getElementById("v-txt").textContent = p.album + " · " + caption(p.photo) + (p.by ? " · " + p.by : "") + (V.list.length > 1 ? "  (" + (V.i + 1) + "/" + V.list.length + ")" : "");
+  document.getElementById("v-prev").style.visibility = V.i > 0 ? "" : "hidden";
+  document.getElementById("v-next").style.visibility = V.i < V.list.length - 1 ? "" : "hidden";
+  updState();
+}
+function updState() {
+  if (document.getElementById("viewer").hidden || !V.list.length) return;
+  const p = V.list[V.i], on = NOW.album === p.album && NOW.photo === p.photo;
+  document.getElementById("v-state").textContent = on ? "✓ Affichée sur le cadre" + (NOW.paused ? " (en pause)" : "") : "";
+  document.getElementById("v-show").hidden = on;
+}
+async function showOnFrame() {
+  const p = V.list[V.i], b = document.getElementById("v-show");
+  b.disabled = true; b.textContent = "Envoi au cadre…";
+  try { await api("/api/control", {cmd: "show", album: p.album, photo: p.photo}); } finally { b.disabled = false; b.textContent = "📺 Afficher sur le cadre"; }
+  NOW = Object.assign({}, NOW, {album: p.album, photo: p.photo}); updState();
+  setTimeout(refreshNow, 1500);
+}
+document.addEventListener("keydown", e => {
+  if (document.getElementById("viewer").hidden) return;
+  if (e.key === "Escape") closeViewer(); else if (e.key === "ArrowLeft") step(-1); else if (e.key === "ArrowRight") step(1);
+});
+let tx = null;
+const stage = document.querySelector(".vstage");
+stage.addEventListener("touchstart", e => { tx = e.touches[0].clientX; }, {passive: true});
+stage.addEventListener("touchend", e => { if (tx === null) return; const dx = e.changedTouches[0].clientX - tx; tx = null; if (Math.abs(dx) > 50) step(dx < 0 ? 1 : -1); });
 function selAll() { const figs = document.querySelectorAll("figure.mine"); const all = [...figs].every(f => f.classList.contains("sel")); figs.forEach(f => f.classList.toggle("sel", !all)); updSel(); }
 async function bulk(action, target) {
   const names = selected(); if (!names.length) return;

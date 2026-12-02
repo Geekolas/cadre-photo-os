@@ -32,7 +32,17 @@ figure.sel { border-color: var(--accent); } figure.sel::after { content: "✓"; 
 .now { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; } .now img { width: 140px; height: 100px; object-fit: cover; border-radius: 10px; }
 [hidden] { display: none !important; }
 a { color: var(--accent); }
-figure.locked { cursor: default; }
 table.users { width: 100%; border-collapse: collapse; } table.users td { padding: 8px 4px; border-top: 1px solid var(--line); vertical-align: middle; }
 .tag { font-size: .75rem; padding: 2px 8px; border-radius: 999px; background: var(--bg); border: 1px solid var(--line); }
 .qr img { border-radius: 8px; background: #fff; } .qr code { word-break: break-all; }
+.now img { cursor: zoom-in; }
+figure .pick { position: absolute; top: 4px; right: 4px; width: 30px; height: 30px; padding: 0; border-radius: 50%; border: 2px solid #fff; background: #0004; }
+figure.sel .pick { display: none; }
+.viewer { position: fixed; inset: 0; z-index: 10; background: #000; color: #fff; display: flex; flex-direction: column; }
+.vbar { display: flex; align-items: center; gap: 12px; padding: 10px 16px; } .vbar span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.vbar .muted { color: #bbb; } .vbar button.primary { margin: 0; }
+.viewer button:not(.primary) { background: transparent; color: #fff; border-color: #fff4; }
+.vstage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; position: relative; }
+.vstage img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.vnav { position: absolute; top: 50%; transform: translateY(-50%); font-size: 2rem; line-height: 1; width: 48px; height: 64px; padding: 0; background: #0006 !important; border: 0 !important; z-index: 1; }
+#v-prev { left: 8px; } #v-next { right: 8px; }
