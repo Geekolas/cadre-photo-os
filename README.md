@@ -52,7 +52,7 @@ L'écran affiche ensuite un accueil avec l'adresse du cadre, par exemple `http:/
 
 Ouvrez l'adresse affichée depuis un appareil connecté au même réseau. À la première visite, créez le compte administrateur (un nom et un mot de passe). Ensuite :
 
-- **Photos** : créer des albums, envoyer des photos (sélection multiple, glisser-déposer), supprimer, déplacer, et piloter la photo en cours (précédente, pause, suivante, masquer).
+- **Photos** : créer des albums, envoyer des photos (sélection multiple, glisser-déposer), supprimer, déplacer, et piloter la photo en cours (précédente, pause, suivante, masquer). Une photo masquée ne passe plus sur le cadre mais reste conservée : la page « Photos masquées » (lien sous les albums) permet de la réafficher ou de la supprimer définitivement.
 - **Affichage** : durée par photo, ordre, fondu, cadrage, fond flou, rotation, albums diffusés, heure à l'écran, mise en veille la nuit, mode événement.
 - **Système** : Wi-Fi, nom, fuseau horaire, redémarrer, éteindre.
 - **Comptes** : un compte par membre de la famille. Un **membre** ajoute des photos et peut supprimer ou déplacer celles qu'il a ajoutées ; il ne voit ni l'affichage ni le système. Un **administrateur** a tous les droits. Chaque vignette indique qui a ajouté la photo.

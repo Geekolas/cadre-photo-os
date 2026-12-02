@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}Photos masquées{% endblock %}
+{% block body %}
+<section class="card">
+  <div class="row">
+    <h1 style="flex:1">Photos masquées</h1>
+    <a href="/">← Retour aux photos</a>
+  </div>
+  <p class="muted">Ces photos ne passent plus sur le cadre, mais elles sont conservées. Sélectionnez-les pour les remettre dans leur album.</p>
+  {% if hidden %}
+  <div class="row small">
+    <button onclick="selAll()">Tout sélectionner</button>
+    <span id="selbar" hidden>
+      <span id="selcount"></span>
+      <button class="primary" style="margin-top:0" onclick="act('show')">Réafficher</button>
+      <button class="danger" onclick="act('delete')">Supprimer définitivement</button>
+    </span>
+  </div>
+  {% endif %}
+</section>
+{% for a, names in hidden.items() %}
+<section class="card">
+  <h2>{{ a }} <small class="muted">{{ names|length }}</small></h2>
+  <div class="grid">
+    {% for n in names %}
+    <figure class="mine" data-album="{{ a }}" data-name="{{ n }}" onclick="toggleSel(this)">
+      <img loading="lazy" src="/vignette-masquee/{{ a|urlencode }}/{{ n|urlencode }}" alt="">
+      <figcaption>{{ n|caption }}{% if by[a ~ '/' ~ n] %} · {{ by[a ~ '/' ~ n] }}{% endif %}</figcaption>
+    </figure>
+    {% endfor %}
+  </div>
+</section>
+{% else %}
+<section class="card"><p class="muted">Aucune photo masquée.</p></section>
+{% endfor %}
+{% endblock %}
+{% block scripts %}
+<script>
+function selected() { return [...document.querySelectorAll("figure.sel")].map(f => ({album: f.dataset.album, name: f.dataset.name})); }
+function updSel() { const n = selected().length; document.getElementById("selbar").hidden = !n; document.getElementById("selcount").textContent = n + " sélectionnée(s)"; }
+function toggleSel(f) { f.classList.toggle("sel"); updSel(); }
+function selAll() { const figs = document.querySelectorAll("figure.mine"); const all = [...figs].every(f => f.classList.contains("sel")); figs.forEach(f => f.classList.toggle("sel", !all)); updSel(); }
+async function act(action) {
+  const photos = selected(); if (!photos.length) return;
+  if (action === "delete" && !confirm("Supprimer définitivement " + photos.length + " photo(s) ?")) return;
+  await api("/api/masquees", {action, photos}); location.reload();
+}
+</script>
+{% endblock %}

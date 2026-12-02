@@ -300,9 +300,32 @@ def index():
         k = o.get(album + "/" + p)
         by[p] = {"name": display_name(k, users),
                  "mine": can_edit(me, album, p, o)}
+    nb_masquees = sum(len(v) for v in _my_hidden(me, o).values())
     return render_template("index.html", albums=albums, album=album, photos=photos,
                            counts=counts, diffuses=s.get("albums") or [], by=by,
-                           heic=True)
+                           heic=True, nb_masquees=nb_masquees)
+
+
+def _my_hidden(me, o=None):
+    """Photos masquées que l'utilisateur peut réafficher : toutes pour un
+    administrateur, celles qu'il a ajoutées pour un membre ou un invité."""
+    o = owners() if o is None else o
+    out = {}
+    for a, names in cc.list_hidden().items():
+        mine = [n for n in names if can_edit(me, a, n, o)]
+        if mine:
+            out[a] = mine
+    return out
+
+
+@app.route("/masquees")
+@login_required
+def masquees():
+    o, me = owners(), current_user()
+    users = load_users()
+    hidden = _my_hidden(me, o)
+    by = {a + "/" + n: display_name(o.get(a + "/" + n), users) for a in hidden for n in hidden[a]}
+    return render_template("masquees.html", hidden=hidden, by=by)
 
 
 @app.route("/reglages", methods=["GET", "POST"])
@@ -479,6 +502,22 @@ def thumb(album, name):
     return resp
 
 
+@app.route("/vignette-masquee/<album>/<name>")
+@login_required
+def hidden_thumb(album, name):
+    album = cc.safe_name(album)
+    name = cc.safe_name(name, 200)
+    src = os.path.join(cc.HIDDEN_DIR, album, name)
+    if not album or not os.path.isfile(src) or not can_edit(current_user(), album, name):
+        abort(404)
+    tdir = os.path.join(cc.THUMBS_DIR, ".masquees", album)
+    if not os.path.exists(os.path.join(tdir, name)):
+        make_thumb(src, os.path.join(tdir, name))
+    resp = send_from_directory(tdir, name)
+    resp.headers["Cache-Control"] = "max-age=86400"
+    return resp
+
+
 def make_thumb(src, dst):
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     im = Image.open(src)
@@ -645,6 +684,43 @@ def api_photos():
     return jsonify(done=len(done))
 
 
+@app.route("/api/masquees", methods=["POST"])
+@login_required
+def api_masquees():
+    """Photos masquées : « show » les remet dans leur album (recréé s'il a été
+    supprimé), « delete » les supprime définitivement."""
+    d = request.get_json(force=True, silent=True) or {}
+    action = d.get("action")
+    if action not in ("show", "delete"):
+        return jsonify(error="action inconnue"), 400
+    me, o = current_user(), owners()
+    done, gone = 0, []
+    for item in d.get("photos", []):
+        album = cc.safe_name((item or {}).get("album", ""))
+        n = cc.safe_name((item or {}).get("name", ""), 200)
+        src = os.path.join(cc.HIDDEN_DIR, album, n)
+        if not album or not n or not os.path.isfile(src) or not can_edit(me, album, n, o):
+            continue
+        if action == "show":
+            dst = os.path.join(cc.PHOTOS_DIR, album, n)
+            if os.path.exists(dst):
+                continue
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            os.replace(src, dst)
+        else:
+            os.unlink(src)
+            gone.append(album + "/" + n)
+        th = os.path.join(cc.THUMBS_DIR, ".masquees", album, n)
+        if os.path.exists(th):
+            os.unlink(th)
+        done += 1
+    if gone:
+        _update_owners(lambda o: [o.pop(k, None) for k in gone])
+    if done and action == "show":
+        _poke()
+    return jsonify(done=done)
+
+
 @app.route("/api/albums", methods=["POST"])
 @login_required
 def api_albums():
@@ -665,9 +741,10 @@ def api_albums():
         if not new or os.path.exists(os.path.join(cc.PHOTOS_DIR, new)) or not os.path.isdir(p):
             return jsonify(error="renommage impossible"), 400
         os.rename(p, os.path.join(cc.PHOTOS_DIR, new))
-        tp = os.path.join(cc.THUMBS_DIR, name)
-        if os.path.isdir(tp):
-            os.rename(tp, os.path.join(cc.THUMBS_DIR, new))
+        for base in (cc.THUMBS_DIR, cc.HIDDEN_DIR, os.path.join(cc.THUMBS_DIR, ".masquees")):
+            tp = os.path.join(base, name)
+            if os.path.isdir(tp) and not os.path.exists(os.path.join(base, new)):
+                os.rename(tp, os.path.join(base, new))
         _update_owners(lambda o: _rename_prefix(o, name, new))
         s = cc.load_settings()
         if name in (s.get("albums") or []):
@@ -677,7 +754,8 @@ def api_albums():
     elif action == "delete":
         if os.path.isdir(p):
             shutil.rmtree(p)
-            shutil.rmtree(os.path.join(cc.THUMBS_DIR, name), ignore_errors=True)
+            for base in (cc.THUMBS_DIR, cc.HIDDEN_DIR, os.path.join(cc.THUMBS_DIR, ".masquees")):
+                shutil.rmtree(os.path.join(base, name), ignore_errors=True)
             _update_owners(lambda o: _rename_prefix(o, name, None))
         if not cc.list_albums():
             os.makedirs(os.path.join(cc.PHOTOS_DIR, cc.DEFAULT_ALBUM), exist_ok=True)

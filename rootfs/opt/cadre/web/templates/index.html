@@ -10,7 +10,7 @@
       <button onclick="ctl('prev')" title="Précédente">⏮</button>
       <button onclick="ctl('toggle')" id="pp" title="Pause / lecture">⏸</button>
       <button onclick="ctl('next')" title="Suivante">⏭</button>
-      {% if me.admin %}<button onclick="if(confirm('Masquer cette photo ? Elle ne sera plus diffusée.'))ctl('hide')" class="danger">Masquer</button>{% endif %}
+      {% if me.admin %}<button onclick="if(confirm('Masquer cette photo ? Elle ne sera plus diffusée (vous pourrez la réafficher depuis « Photos masquées »).'))ctl('hide')" class="danger">Masquer</button>{% endif %}
     </div>
   </div>
 </section>
@@ -29,6 +29,7 @@
     <a href="/reglages">Albums diffusés : {{ diffuses|join(', ') if diffuses else 'tous' }}</a>
   </div>
   {% endif %}
+  {% if nb_masquees %}<p class="small"><a href="/masquees">🙈 {{ nb_masquees }} photo{{ 's' if nb_masquees > 1 }} masquée{{ 's' if nb_masquees > 1 }} : voir et réafficher</a></p>{% endif %}
 </section>
 
 <section class="card">
@@ -48,6 +49,7 @@
   </div>
   <div class="row small" id="selbar" hidden>
     <span id="selcount"></span>
+    <button onclick="bulk('hide')" title="Retirer du diaporama sans supprimer">Masquer</button>
     <button class="danger" onclick="bulk('delete')">Supprimer</button>
     <select id="moveto"><option value="">Déplacer vers…</option>{% for a in albums if a != album %}<option>{{ a }}</option>{% endfor %}</select>
   </div>

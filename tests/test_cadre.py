@@ -215,6 +215,37 @@ def test_users():
     assert r.get_json()["done"] == 1
     assert os.path.exists(os.path.join(cc.PHOTOS_DIR, "Famille", pa))
     assert "Famille/" + pm not in webapp.owners()
+    # masquer puis réafficher : le membre ne voit et ne réaffiche que ses photos
+    r = m.post("/api/upload", data={"album": "Famille", "photos": (jpeg(80, 60, (7, 7, 7)), "cache.jpg")},
+               headers=HM, content_type="multipart/form-data")
+    ph = r.get_json()["ok"][0]
+    r = m.post("/api/photos", json={"action": "hide", "album": "Famille", "names": [ph, pa]}, headers=HM)
+    assert r.get_json()["done"] == 1
+    a.post("/api/photos", json={"action": "hide", "album": "Famille", "names": [pa]}, headers=HA)
+    assert ph not in cc.list_photos("Famille") and cc.list_hidden() == {"Famille": sorted([pa, ph])}
+    assert "href=\"/masquees\"" in m.get("/?album=Famille").get_data(as_text=True)
+    html = m.get("/masquees").get_data(as_text=True)
+    assert ph in html and pa not in html
+    assert pa in a.get("/masquees").get_data(as_text=True)
+    assert m.get("/vignette-masquee/Famille/" + ph).status_code == 200
+    assert m.get("/vignette-masquee/Famille/" + pa).status_code == 404
+    r = m.post("/api/masquees", json={"action": "show", "photos": [{"album": "Famille", "name": n} for n in (ph, pa)]},
+               headers=HM)
+    assert r.get_json()["done"] == 1 and ph in cc.list_photos("Famille")
+    assert webapp.owners()["Famille/" + ph] == "mamie"
+    assert open(cc.CMD_FILE).read() == "reload"
+    # l'album est renommé : la photo masquée suit et revient dans le nouvel album
+    a.post("/api/albums", json={"action": "rename", "name": "Famille", "new": "La famille"}, headers=HA)
+    assert cc.list_hidden() == {"La famille": [pa]}
+    r = a.post("/api/masquees", json={"action": "show", "photos": [{"album": "La famille", "name": pa}]}, headers=HA)
+    assert r.get_json()["done"] == 1 and pa in cc.list_photos("La famille") and cc.list_hidden() == {}
+    a.post("/api/albums", json={"action": "rename", "name": "La famille", "new": "Famille"}, headers=HA)
+    # suppression définitive d'une photo masquée
+    m.post("/api/photos", json={"action": "hide", "album": "Famille", "names": [ph]}, headers=HM)
+    r = m.post("/api/masquees", json={"action": "delete", "photos": [{"album": "Famille", "name": ph}]}, headers=HM)
+    assert r.get_json()["done"] == 1 and cc.list_hidden() == {} and "Famille/" + ph not in webapp.owners()
+    assert "href=\"/masquees\"" not in m.get("/?album=Famille").get_data(as_text=True)
+    assert a.post("/api/masquees", json={"action": "x", "photos": []}, headers=HA).status_code == 400
     # déplacement : le propriétaire suit la photo
     r = m.post("/api/upload", data={"album": "Famille", "photos": (jpeg(80, 60, (4, 5, 6)), "deux.jpg")},
                headers=HM, content_type="multipart/form-data")
