@@ -124,6 +124,25 @@ def list_photos(album):
         return []
 
 
+def list_hidden():
+    """Photos masquées (retirées du diaporama), par album : {"album": ["nom.jpg", ...]}."""
+    out = {}
+    try:
+        albums = sorted(d for d in os.listdir(HIDDEN_DIR)
+                        if os.path.isdir(os.path.join(HIDDEN_DIR, d)) and not d.startswith("."))
+    except OSError:
+        return out
+    for a in albums:
+        try:
+            names = sorted(f for f in os.listdir(os.path.join(HIDDEN_DIR, a))
+                           if f.lower().endswith(IMAGE_EXT) and not f.startswith("."))
+        except OSError:
+            continue
+        if names:
+            out[a] = names
+    return out
+
+
 def caption_from_name(fname):
     """Légende lisible à partir du nom 'AAAAMMJJ-HHMMSS_nom.jpg'."""
     base = os.path.splitext(fname)[0]
