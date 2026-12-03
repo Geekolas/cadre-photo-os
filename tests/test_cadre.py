@@ -426,6 +426,21 @@ def test_invite():
         x = 30 if corner[1] == "l" else 1890
         y = 30 if corner[0] == "t" else 1080 - 30 - 1080 // 22 * 3
         assert im.getpixel((x, y)) != (200, 0, 0) or corner[0] == "b", corner
+    # taille : même QR en paysage et en portrait, réglable, modules de taille entière
+    def qr_box(size, qs):
+        im = slideshow.draw_corner_qr(Image.new("RGB", size, (200, 0, 0)), dict(s, qr_corner="tl", qr_size=qs),
+                                      "http://192.168.1.20/invite/" + "x" * 22)
+        row = [im.getpixel((x, 40)) != (200, 0, 0) for x in range(size[0])]
+        start = row.index(True)
+        return row.index(False, start) - start
+    assert qr_box((1920, 1080), "m") == qr_box((1080, 1920), "m")
+    assert qr_box((1920, 1080), "s") < qr_box((1920, 1080), "m") < qr_box((1920, 1080), "l") < 1080 * 0.35
+    q = slideshow.qr_image("http://192.168.1.20/invite/abc", 217)
+    assert q.size[0] <= 217 and q.size[0] % 33 == 0 and q.size[0] > 217 - 33
+    a.post("/reglages", data=dict(base, qr_mode="invite", qr_size="l"))
+    assert cc.load_settings()["qr_size"] == "l"
+    a.post("/reglages", data=dict(base, qr_mode="invite", qr_size="xx"))
+    assert cc.load_settings()["qr_size"] == "m"
     slideshow._ip_cache[:] = [9e18, "192.168.1.20"]
     assert slideshow.corner_qr_url(s) == "http://192.168.1.20/invite/" + cc.invite_token()
     assert slideshow.corner_qr_url(dict(s, qr_mode="off")) is None

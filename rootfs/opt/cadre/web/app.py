@@ -361,6 +361,7 @@ def reglages():
             _new_invite(True)  # réactiver = nouveau QR code, l'ancien ne marche plus
         s["qr_mode"] = mode
         s["qr_corner"] = f.get("qr_corner") if f.get("qr_corner") in ("tr", "tl", "br", "bl") else "tr"
+        s["qr_size"] = f.get("qr_size") if f.get("qr_size") in ("s", "m", "l") else "m"
         for k in ("schedule_on", "schedule_off"):
             v = f.get(k, "")
             if len(v) == 5 and v[2] == ":":

@@ -390,17 +390,22 @@ def qr_image(data, px):
 
 
 def _make_qr(data, px):
+    """QR code d'au plus px pixels de côté, avec des modules de taille entière :
+    un agrandissement non entier donne des carrés irréguliers, que les
+    téléphones lisent mal. Le côté réel peut donc être un peu plus petit que px."""
     try:
         import qrcode
     except ImportError:
         return None
-    q = qrcode.QRCode(border=2, box_size=10)
+    q = qrcode.QRCode(border=2, box_size=1)
     q.add_data(data)
     q.make(fit=True)
     img = q.make_image(fill_color="black", back_color="white")
     img = img.get_image() if hasattr(img, "get_image") else getattr(img, "_img", img)
     img = img.convert("RGB")
-    return img.resize((px, px), Image.NEAREST)
+    n = img.size[0]
+    box = max(2, px // n)
+    return img.resize((n * box, n * box), Image.NEAREST)
 
 
 def ap_ssid():
@@ -427,6 +432,7 @@ def draw_ap_banner(canvas, ssid):
     tw = max(d.textlength(t, font=f) for f, t in lines)
     lh = int(unit * 1.25)
     qr = qr_image("WIFI:T:nopass;S:%s;;" % ssid.replace(";", "\\;"), qsize)
+    qsize = qr.size[0] if qr is not None else qsize
     bw = int(tw) + 2 * pad + ((qsize + pad) if qr is not None else 0)
     bh = max(qsize if qr is not None else 0, lh * len(lines)) + 2 * pad
     panel = Image.new("RGB", (bw, bh), (20, 24, 32))
@@ -459,19 +465,30 @@ def corner_qr_url(s):
     return cc.qr_url(mode, cached_ip(), cc.invite_token() if mode == "invite" else None)
 
 
+QR_SIZES = {"s": 0.14, "m": 0.2, "l": 0.28}  # part du petit côté de l'écran
+
+
 def draw_corner_qr(canvas, s, url):
-    """QR code dans un coin de la photo : connexion (standard) ou accès invité."""
+    """QR code dans un coin de la photo : connexion (standard) ou accès invité.
+    Sa taille suit le petit côté de l'écran, donc reste la même quelle que soit
+    la rotation, et se règle dans Affichage (petit, moyen, grand)."""
     W, H = canvas.size
-    unit = max(12, H // 30)
+    short = min(W, H)
+    unit = max(12, short // 30)
     pad = unit // 2
-    qsize = max(72, int(min(W, H) * 0.16))
+    qsize = max(72, int(short * QR_SIZES.get(s.get("qr_size"), QR_SIZES["m"])))
     qr = qr_image(url, qsize)
     if qr is None:
         return canvas
+    qsize = qr.size[0]
     label = "Ajoutez vos photos" if s.get("qr_mode") == "invite" else "Ajouter des photos"
-    f = font(int(unit * 0.7))
     d = ImageDraw.Draw(canvas)
-    lh = int(unit * 1.1)
+    fs = int(unit * 0.7)
+    f = font(fs)
+    while fs > max(9, int(unit * 0.55)) and d.textlength(label, font=f) > qsize:
+        fs -= 1  # le texte tient sous le QR, sans devenir illisible
+        f = font(fs)
+    lh = int(fs * 1.6)
     bw = max(qsize, int(d.textlength(label, font=f))) + 2 * pad
     bh = qsize + lh + 2 * pad
     corner = s.get("qr_corner") or "tr"
@@ -481,6 +498,7 @@ def draw_corner_qr(canvas, s, url):
         y -= int(H // 22 * 3.2)  # au-dessus de l'heure
     elif corner == "bl" and s.get("show_caption"):
         y -= int(H // 22 * 1.4)  # au-dessus de la date de la photo
+    y = max(pad, y)
     canvas.paste(Image.new("RGB", (bw, bh), (20, 24, 32)), (x, y))
     canvas.paste(qr, (x + (bw - qsize) // 2, y + pad))
     d.text((x + bw // 2, y + pad + qsize + lh // 2), label, font=f, fill=(255, 255, 255), anchor="mm")
@@ -547,7 +565,7 @@ def compose_welcome(size, s, n_photos=0):
         x = (W - total) // 2
         qy = min(y + unit, H - qsize - int(unit * 3.2))
         for q, label in qrs:
-            im.paste(q, (x, qy))
+            im.paste(q, (x + (qsize - q.size[0]) // 2, qy + (qsize - q.size[1]) // 2))
             d.text((x + qsize // 2, qy + qsize + int(unit * 0.8)), label, font=small,
                    fill=(200, 200, 200), anchor="mm")
             x += qsize + gap
