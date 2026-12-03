@@ -1,70 +1,97 @@
 {% extends "base.html" %}
 {% block title %}Système{% endblock %}
 {% block body %}
-<section class="card">
-  <h1>Système</h1>
-  <p>{{ n }} photos · {{ free|go }} libres sur {{ total|go }}</p>
-  <p class="muted">Adresse : http://{{ hostname }}.local {% for ip in ips %}· http://{{ ip }} {% endfor %}
-  {% if screen.width %}<br>Écran : {{ screen.width }}×{{ screen.height }} ({{ screen.backend }}){% endif %}</p>
-</section>
+<div class="page-head">
+  <div><h1>Système</h1><p>L'état du cadre, ses mises à jour, sa connexion et la réception des photos à distance.</p></div>
+</div>
+<div class="panel">
+  <section class="sect">
+    <div class="sect-head"><h2>Le cadre</h2><p>Pour ouvrir cette page depuis un autre appareil de la maison, utilisez une de ces adresses.</p></div>
+    <div class="sect-body">
+      <div class="stats">
+        <div class="stat"><b>{{ n }}</b><span>photo{{ 's' if n > 1 }} sur le cadre</span></div>
+        <div class="stat"><b>{{ free|go }}</b><span>libres sur {{ total|go }}</span>
+          <div class="jauge" aria-hidden="true"><i style="width:{{ ((total - free) / total * 100)|round|int if total else 0 }}%"></i></div></div>
+        {% if screen.width %}<div class="stat"><b>{{ screen.width }}×{{ screen.height }}</b><span>écran ({{ screen.backend }})</span></div>{% endif %}
+      </div>
+      <p style="margin-top:16px">Adresse : <a href="http://{{ hostname }}.local">http://{{ hostname }}.local</a>
+        {% for ip in ips %}<span class="muted">ou</span> <a href="http://{{ ip }}">http://{{ ip }}</a> {% endfor %}</p>
+    </div>
+  </section>
 
-<section class="card" id="maj">
-  <h2>Mises à jour</h2>
-  <p>Version installée : <b id="maj-version">{{ maj.version }}</b></p>
-  <p id="maj-msg" class="{{ 'err' if maj.state == 'error' else ('flash' if maj.busy or maj.available else 'muted') }}">
-    {%- if maj.busy or maj.state == 'error' %}{{ maj.message }}
-    {%- elif maj.available %}Nouvelle version disponible : <b>{{ maj.latest }}</b>
-    {%- elif maj.checked_at %}Le cadre est à jour (vérifié le {{ maj.checked_at }}).
-    {%- else %}Pas encore vérifié.{% endif %}</p>
-  <span class="row">
-    <button id="maj-check" onclick="majCheck()" {{ 'disabled' if maj.busy }}>Rechercher une mise à jour</button>
-    <button id="maj-install" class="primary" onclick="majInstall()" {{ 'disabled' if maj.busy }}>{{ 'Mettre à jour vers ' ~ maj.latest if maj.available else 'Mettre à jour maintenant' }}</button>
-  </span>
-  <label class="small"><input type="checkbox" id="maj-auto" {{ 'checked' if auto_update }} onchange="majAuto(this.checked)"> Installer automatiquement les nouvelles versions</label>
-  <span class="row small">Chaque jour à <input type="time" id="maj-heure" value="{{ update_time }}" style="width:auto"> <button onclick="majHeure()">Enregistrer l'heure</button></span>
-  <p class="muted small">Si le cadre est éteint à cette heure-là, il se met à jour dès qu'il est rallumé.</p>
-  <p class="muted small">Seul le programme du cadre est remplacé : photos, comptes, Wi-Fi et réglages sont conservés. Si la nouvelle version ne démarre pas, le cadre revient tout seul à la précédente.</p>
-  <p class="small row">
-    <button onclick="majReinstall()" {{ 'disabled' if maj.busy }}>Réinstaller la version {{ maj.version }}</button>
-    {% if maj.previous %}<button onclick="majRollback()" {{ 'disabled' if maj.busy }}>Revenir à la version {{ maj.previous }}</button>{% endif %}
-  </p>
-</section>
+  <section class="sect" id="maj">
+    <div class="sect-head"><h2>Mises à jour</h2><p>Seul le programme du cadre est remplacé : photos, comptes, Wi-Fi et réglages sont conservés. Si la nouvelle version ne démarre pas, le cadre revient tout seul à la précédente.</p></div>
+    <div class="sect-body">
+      <div id="maj-etat" class="etat-maj {{ 'erreur' if maj.state == 'error' else ('dispo' if maj.busy or maj.available) }}">
+        <p id="maj-msg">
+        {%- if maj.busy or maj.state == 'error' %}{{ maj.message }}
+        {%- elif maj.available %}Nouvelle version disponible : <b>{{ maj.latest }}</b>
+        {%- elif maj.checked_at %}Le cadre est à jour (vérifié le {{ maj.checked_at }}).
+        {%- else %}Pas encore vérifié.{% endif %}</p>
+        <span class="small muted">Version <b id="maj-version">{{ maj.version }}</b></span>
+      </div>
+      <div class="row" style="margin-bottom:20px">
+        <button id="maj-install" class="primary" onclick="majInstall()" {{ 'disabled' if maj.busy }}>{{ 'Mettre à jour vers ' ~ maj.latest if maj.available else 'Mettre à jour maintenant' }}</button>
+        <button id="maj-check" onclick="majCheck()" {{ 'disabled' if maj.busy }}>Rechercher une mise à jour</button>
+      </div>
+      <label class="switch"><span>Installer automatiquement les nouvelles versions<span class="aide">Si le cadre est éteint à cette heure-là, il se met à jour dès qu'il est rallumé.</span></span><input type="checkbox" id="maj-auto" {{ 'checked' if auto_update }} onchange="majAuto(this.checked)"></label>
+      <div class="row">Chaque jour à <input type="time" id="maj-heure" value="{{ update_time }}" style="width:auto" aria-label="Heure de mise à jour"> <button onclick="majHeure()">Enregistrer l'heure</button></div>
+      <details class="repli">
+        <summary>En cas de problème</summary>
+        <div class="row">
+          <button onclick="majReinstall()" {{ 'disabled' if maj.busy }}>Réinstaller la version {{ maj.version }}</button>
+          {% if maj.previous %}<button onclick="majRollback()" {{ 'disabled' if maj.busy }}>Revenir à la version {{ maj.previous }}</button>{% endif %}
+        </div>
+      </details>
+    </div>
+  </section>
 
-{% include "recevoir.html" %}
+  {% include "recevoir.html" %}
 
-<section class="card">
-  <h2>Wi-Fi</h2>
-  {% if ap_mode %}<p class="flash">Le cadre est en mode configuration. Choisissez votre réseau : le cadre va s'y connecter et votre téléphone sera déconnecté. Reconnectez-vous ensuite à votre Wi-Fi habituel et ouvrez l'adresse affichée sur l'écran du cadre.</p>{% endif %}
-  <p>Réseau actuel : <b>{{ wifi or 'aucun' }}</b></p>
-  <label>Réseau
-    <select id="ssid">{% for n in nets %}<option value="{{ n.ssid }}">{{ n.ssid }} ({{ n.signal }} %{{ ', protégé' if n.security }})</option>{% endfor %}<option value="__autre">Autre (réseau masqué)…</option></select>
-  </label>
-  <label>Mot de passe <input type="password" id="wpass" autocomplete="off"></label>
-  <button class="primary" onclick="wifi()">Se connecter</button>
-</section>
+  <section class="sect">
+    <div class="sect-head"><h2>Wi-Fi</h2><p>Le réseau auquel le cadre est connecté.</p></div>
+    <div class="sect-body">
+      {% if ap_mode %}<p class="flash">Le cadre est en mode configuration. Choisissez votre réseau : le cadre va s'y connecter et votre téléphone sera déconnecté. Reconnectez-vous ensuite à votre Wi-Fi habituel et ouvrez l'adresse affichée sur l'écran du cadre.</p>{% endif %}
+      <p>Réseau actuel : <b>{{ wifi or 'aucun' }}</b></p>
+      <label>Changer de réseau
+        <select id="ssid">{% for n in nets %}<option value="{{ n.ssid }}">{{ n.ssid }} ({{ n.signal }} %{{ ', protégé' if n.security }})</option>{% endfor %}<option value="__autre">Autre (réseau masqué)…</option></select>
+      </label>
+      <label>Mot de passe du Wi-Fi <input type="password" id="wpass" autocomplete="off"></label>
+      <button class="primary" onclick="wifi()">Se connecter à ce réseau</button>
+    </div>
+  </section>
 
-<section class="card">
-  <h2>Nom du cadre</h2>
-  <span class="row"><input id="hname" value="{{ hostname }}"> <button onclick="hname()">Renommer</button></span>
-  <p class="muted">L'adresse deviendra http://nom.local</p>
-  <h2>Fuseau horaire</h2>
-  <span class="row"><input id="tz" value="{{ tz }}"> <button onclick="tz()">Appliquer</button></span>
-  <h2>Comptes et mots de passe</h2>
-  <p><a href="/comptes">Gérer les comptes de la famille</a></p>
-</section>
+  <section class="sect">
+    <div class="sect-head"><h2>Nom et fuseau horaire</h2><p>Le nom donne l'adresse du cadre : http://nom.local</p></div>
+    <div class="sect-body">
+      <div class="lab">Nom du cadre</div>
+      <div class="row" style="margin-bottom:16px"><input id="hname" value="{{ hostname }}" aria-label="Nom du cadre"> <button onclick="hname()">Renommer</button></div>
+      <div class="lab">Fuseau horaire</div>
+      <div class="row"><input id="tz" value="{{ tz }}" aria-label="Fuseau horaire"> <button onclick="tz()">Appliquer</button></div>
+    </div>
+  </section>
 
-{% if errors %}
-<section class="card">
-  <h2>Photos ignorées par l'afficheur</h2>
-  <ul>{% for k, v in errors.items() %}<li>{{ k }} : {{ v }}</li>{% endfor %}</ul>
-</section>
-{% endif %}
+  <section class="sect">
+    <div class="sect-head"><h2>Comptes</h2><p>Qui peut ajouter des photos et changer les réglages.</p></div>
+    <div class="sect-body"><a class="btn" href="/comptes">Gérer les comptes de la famille</a></div>
+  </section>
 
-<section class="card row">
-  <button onclick="sys('reboot')">Redémarrer</button>
-  <button class="danger" onclick="sys('poweroff')">Éteindre</button>
-  <a href="/deconnexion">Se déconnecter</a>
-</section>
+  {% if errors %}
+  <section class="sect">
+    <div class="sect-head"><h2>Photos ignorées</h2><p>L'afficheur n'a pas pu ouvrir ces fichiers.</p></div>
+    <div class="sect-body"><ul>{% for k, v in errors.items() %}<li>{{ k }} : {{ v }}</li>{% endfor %}</ul></div>
+  </section>
+  {% endif %}
+
+  <section class="sect">
+    <div class="sect-head"><h2>Alimentation</h2><p>Après « Éteindre », il faut débrancher puis rebrancher le cadre pour le rallumer.</p></div>
+    <div class="sect-body row">
+      <button onclick="sys('reboot')">Redémarrer</button>
+      <button class="danger" onclick="sys('poweroff')">Éteindre</button>
+      <a href="/deconnexion" style="margin-left:auto">Se déconnecter</a>
+    </div>
+  </section>
+</div>
 {% endblock %}
 {% block scripts %}
 <script>
@@ -73,17 +100,17 @@ async function wifi() {
   if (ssid === "__autre") ssid = prompt("Nom exact du réseau (SSID)");
   if (!ssid) return;
   await api("/api/system", {action: "wifi", ssid, password: document.getElementById("wpass").value});
-  alert("Connexion en cours. Si elle réussit, l'adresse du cadre s'affiche sur son écran ; sinon il repasse en mode configuration dans une minute environ.");
+  toast("Connexion en cours. Si elle réussit, l'adresse du cadre s'affiche sur son écran ; sinon il repasse en mode configuration dans une minute environ.");
 }
-async function hname() { const j = await api("/api/system", {action: "hostname", name: document.getElementById("hname").value}); alert("Nouveau nom : " + j.name + ".local"); }
-async function tz() { await api("/api/system", {action: "timezone", tz: document.getElementById("tz").value}); alert("Fuseau horaire appliqué."); }
+async function hname() { const j = await api("/api/system", {action: "hostname", name: document.getElementById("hname").value}); toast("Cadre renommé : " + j.name + ".local"); }
+async function tz() { await api("/api/system", {action: "timezone", tz: document.getElementById("tz").value}); toast("Fuseau horaire appliqué."); }
 function majShow(j) {
   const msg = document.getElementById("maj-msg"), inst = document.getElementById("maj-install");
   document.getElementById("maj-version").textContent = j.version;
   if (j.busy || j.state === "error") msg.textContent = j.message;
   else if (j.available) { msg.textContent = "Nouvelle version disponible : " + j.latest; }
   else msg.textContent = j.checked_at ? "Le cadre est à jour (vérifié le " + j.checked_at + ")." : "Pas encore vérifié.";
-  msg.className = j.state === "error" ? "err" : (j.busy || j.available ? "flash" : "muted");
+  document.getElementById("maj-etat").className = "etat-maj" + (j.state === "error" ? " erreur" : (j.busy || j.available ? " dispo" : ""));
   inst.textContent = j.available ? "Mettre à jour vers " + j.latest : "Mettre à jour maintenant";
   document.querySelectorAll("#maj button").forEach(b => b.disabled = !!j.busy);
 }
@@ -125,10 +152,10 @@ async function majRollback() {
 }
 async function majHeure() {
   const j = await api("/api/maj", {action: "time", time: document.getElementById("maj-heure").value});
-  alert("Mise à jour automatique chaque jour à " + j.update_time.replace(":", " h ") + ".");
+  toast("Mise à jour automatique chaque jour à " + j.update_time.replace(":", " h ") + ".");
 }
-async function majAuto(on) { await api("/api/maj", {action: "auto", on}); }
+async function majAuto(on) { await api("/api/maj", {action: "auto", on}); toast(on ? "Mises à jour automatiques activées." : "Mises à jour automatiques désactivées."); }
 {% if maj.busy %}majFollow("{{ maj.version }}");{% endif %}
-async function sys(a) { if (confirm(a === "reboot" ? "Redémarrer le cadre ?" : "Éteindre le cadre ? Il faudra le débrancher puis le rebrancher pour le rallumer.")) { await api("/api/system", {action: a}); alert("C'est parti."); } }
+async function sys(a) { if (confirm(a === "reboot" ? "Redémarrer le cadre ?" : "Éteindre le cadre ? Il faudra le débrancher puis le rebrancher pour le rallumer.")) { await api("/api/system", {action: a}); toast(a === "reboot" ? "Le cadre redémarre." : "Le cadre s'éteint."); } }
 </script>
 {% endblock %}

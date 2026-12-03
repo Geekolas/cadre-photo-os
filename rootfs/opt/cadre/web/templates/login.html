@@ -2,7 +2,9 @@
 {% block title %}Connexion{% endblock %}
 {% block body %}
 <section class="card narrow">
+  <div class="brand-login" aria-hidden="true"><div class="cadre"><div class="passe"><i></i></div></div></div>
   <h1>Connexion</h1>
+  <p>Cadre photo {{ hostname }}</p>
   {% if err %}<p class="err">{{ err }}</p>{% endif %}
   <form method="post">
     <label>Nom <input name="name" value="{{ name }}" {{ '' if single else 'required' }} autofocus autocomplete="username" autocapitalize="words"></label>

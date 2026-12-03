@@ -431,6 +431,17 @@ def police(name):
     return send_from_directory(FONT_DIR, name, max_age=86400)
 
 
+UI_FONTS = ("inter-regular.otf", "inter-bold.otf", "caladea-bold.ttf")
+
+
+@app.route("/ui/police/<name>")
+def ui_police(name):
+    """Polices de l'interface elle-même : servies sans connexion (page de connexion comprise)."""
+    if name not in UI_FONTS:
+        abort(404)
+    return send_from_directory(FONT_DIR, name, max_age=30 * 86400)
+
+
 # exemples de format dans la page Affichage
 app.jinja_env.globals.update(format_time=cc.format_time, format_date=cc.format_date,
                              maintenant=datetime.datetime.now)
