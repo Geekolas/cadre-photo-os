@@ -346,35 +346,147 @@ def compose_pair(paths, size, s):
     return canvas
 
 
-def draw_overlays(canvas, s, caption=None, boxes=None):
-    """Heure en bas à droite ; date de la photo en bas à gauche, ou de chacune des
-    photos (caption = liste, boxes = leurs emplacements) quand elles sont deux."""
+FONT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
+_DEJAVU = "/usr/share/fonts/truetype/dejavu/DejaVuSans%s.ttf"
+# police → graisse → fichier (sans italique : penché à la volée)
+FAMILIES = {
+    "classique": {"light": _DEJAVU % "", "regular": _DEJAVU % "", "bold": _DEJAVU % "-Bold"},
+    "moderne": {w: "inter-%s.otf" % w for w in ("light", "regular", "bold")},
+    "elegante": {"light": "caladea-regular.ttf", "regular": "caladea-regular.ttf", "bold": "caladea-bold.ttf"},
+    "horloge": {w: "mono-%s.ttf" % w for w in ("light", "regular", "bold")},
+}
+_font_cache = {}
+
+
+def text_font(family, weight, italic, size):
+    """(police, à pencher soi-même) pour un élément de texte de l'écran."""
+    fam = FAMILIES.get(family) or FAMILIES["classique"]
+    name = fam.get(weight) or fam["regular"]
+    slant = False
+    if italic:
+        it = name.replace("regular", "").replace(".", "italic.")  # inter-bold → inter-bolditalic
+        if not os.path.isabs(name) and os.path.exists(os.path.join(FONT_DIR, it)):
+            name = it
+        else:
+            slant = True
+    key = (name, size)
+    if key not in _font_cache:
+        if len(_font_cache) > 24:
+            _font_cache.clear()
+        try:
+            _font_cache[key] = ImageFont.truetype(os.path.join(FONT_DIR, name), size)
+        except OSError:  # police absente : celle d'origine
+            _font_cache[key] = font(size, bold=(weight == "bold"))
+    return _font_cache[key], slant
+
+
+def parse_color(v, default=(255, 255, 255)):
+    try:
+        v = v.lstrip("#")
+        return tuple(int(v[i:i + 2], 16) for i in (0, 2, 4)) if len(v) == 6 else default
+    except (AttributeError, ValueError):
+        return default
+
+
+def render_text(txt, s, prefix, unit):
+    """Élément de texte (heure ou date) rendu à part, avec son style, en RGBA.
+    Renvoie (calque, boîte utile (x0, y0, x1, y1) dans le calque)."""
+    fs = max(8, int(unit * cc.TEXT_SIZES.get(s.get(prefix + "_size"), 1.0)))
+    f, slant = text_font(s.get(prefix + "_font"), s.get(prefix + "_weight"), s.get(prefix + "_italic"), fs)
+    color = parse_color(s.get(prefix + "_color"))
+    effect = s.get(prefix + "_effect")
+    asc, desc = f.getmetrics()
+    w, h = int(f.getlength(txt)) + 1, asc + desc
+    m = max(4, fs // 3)  # marge pour le contour, l'ombre, la pente et le fond
+    shear = 0.2 if slant else 0
+    lw, lh = w + 2 * m + int(h * shear), h + 2 * m
+    layer = Image.new("RGBA", (lw, lh), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    if effect == "contour":
+        sw = max(1, round(fs / 19))
+        d.text((m, m), txt, font=f, fill=color + (255,), stroke_width=sw, stroke_fill=(0, 0, 0, 255))
+    else:
+        d.text((m, m), txt, font=f, fill=color + (255,))
+    if shear:  # faux italique : on penche le texte (le bas reste en place)
+        layer = layer.transform(layer.size, Image.AFFINE, (1, shear, -shear * (m + h), 0, 1, 0), BILINEAR)
+    box = (m, m, m + w + int(h * shear), m + h)
+    if effect == "ombre":
+        off = max(1, fs // 16)
+        a = layer.getchannel("A").filter(ImageFilter.GaussianBlur(max(1, fs // 22)))
+        sh = Image.new("RGBA", layer.size, (0, 0, 0, 0))
+        sh.paste((0, 0, 0, 200), (off, off), a.point(lambda v: v * 200 // 255))
+        layer = Image.alpha_composite(sh, layer)
+    elif effect == "fond":
+        pad = max(3, fs // 5)
+        bg = Image.new("RGBA", layer.size, (0, 0, 0, 0))
+        box = (box[0] - pad, box[1] - pad // 2, box[2] + pad, box[3] + pad // 2)
+        ImageDraw.Draw(bg).rounded_rectangle(box, radius=pad, fill=(0, 0, 0, 140))
+        layer = Image.alpha_composite(bg, layer)
+    return layer, box
+
+
+def _hits(a, b):
+    return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
+
+
+def draw_overlays(canvas, s, caption=None, boxes=None, now=None):
+    """Heure et date (deux éléments indépendants, chacun à sa place et dans son
+    style) ; date de la photo en bas à gauche, ou de chacune des photos
+    (caption = liste, boxes = leurs emplacements) quand elles sont deux.
+    Note dans canvas.info["cadre_occupe"] la hauteur prise dans chaque coin,
+    pour que le QR code se place à côté."""
     captions = caption if isinstance(caption, list) else [caption]
-    if not (s.get("show_clock") or (s.get("show_caption") and any(captions))):
-        return canvas
-    d = ImageDraw.Draw(canvas)
     W, H = canvas.size
     unit = max(14, H // 22)
     pad = unit // 2
-    if s.get("show_clock"):
-        now = datetime.datetime.now()
-        txt = now.strftime("%H:%M")
-        f = font(int(unit * 1.6), bold=True)
-        d.text((W - pad, H - pad), txt, font=f, fill=(255, 255, 255), anchor="rd",
-               stroke_width=max(1, unit // 12), stroke_fill=(0, 0, 0))
-        jours = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
-        mois = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août",
-                "septembre", "octobre", "novembre", "décembre"]
-        dt = "%s %d %s" % (jours[now.weekday()], now.day, mois[now.month - 1])
-        d.text((W - pad, H - pad - int(unit * 1.9)), dt, font=font(int(unit * 0.7)),
-               fill=(255, 255, 255), anchor="rd", stroke_width=1, stroke_fill=(0, 0, 0))
-    if s.get("show_caption"):
+    used = {}
+    caps = []
+    if s.get("show_caption") and any(captions):
+        d = ImageDraw.Draw(canvas)
+        f = font(int(unit * 0.8))
         for cap, box in zip(captions, boxes or [(0, 0, W, H)]):
             if cap:
-                d.text((box[0] + pad, box[3] - pad), cap, font=font(int(unit * 0.8)),
-                       fill=(255, 255, 255), anchor="ld", stroke_width=max(1, unit // 14),
-                       stroke_fill=(0, 0, 0))
+                d.text((box[0] + pad, box[3] - pad), cap, font=f, fill=(255, 255, 255), anchor="ld",
+                       stroke_width=max(1, unit // 14), stroke_fill=(0, 0, 0))
+                x0, y0, x1, y1 = d.textbbox((box[0] + pad, box[3] - pad), cap, font=f, anchor="ld")
+                caps.append((x0, y0 - unit // 6, x1, y1))
+                if box[0] == 0 and box[3] == H:
+                    used["bl"] = H - y0 + unit // 6
+    now = now or datetime.datetime.now()
+    groups = {}
+    for prefix, show, txt in (("time", "show_time", cc.format_time(now, s.get("time_format"))),
+                              ("date", "show_date", cc.format_date(now, s.get("date_format")))):
+        if s.get(show):
+            pos = s.get(prefix + "_pos")
+            groups.setdefault(pos if pos in cc.TEXT_POSITIONS else "br", []).append(render_text(txt, s, prefix, unit))
+    gap = max(1, unit // 20)
+    for pos, items in groups.items():
+        if pos[0] == "b":
+            items = items[::-1]  # en bas : l'heure au plus près du bord, la date au-dessus
+        gw = max(b[2] - b[0] for _, b in items)
+        gh = sum(b[3] - b[1] for _, b in items) + gap * (len(items) - 1)
+        y = pad if pos[0] == "t" else H - pad - gh if pos[0] == "b" else (H - gh) // 2
+        if pos[0] == "b":
+            for c in sorted(caps, key=lambda c: -c[1]):  # au-dessus de la date des photos
+                gx0 = pad if pos[-1] == "l" else W - pad - gw if pos[-1] == "r" else (W - gw) // 2
+                if _hits((gx0, y, gx0 + gw, y + gh), c):
+                    y = c[1] - gh - gap
+        top = y
+        for layer, b in items:
+            bw = b[2] - b[0]
+            x = pad if pos[-1] == "l" else W - pad - bw if pos[-1] == "r" else (W - bw) // 2
+            canvas.paste(layer, (x - b[0], y - b[1]), layer)
+            y += b[3] - b[1] + gap
+        if pos in ("tl", "tr"):
+            used[pos] = max(used.get(pos, 0), y - gap)
+        elif pos in ("bl", "br"):
+            used[pos] = max(used.get(pos, 0), H - top)
+    canvas.info["cadre_occupe"] = used
     return canvas
+
+
+def needs_clock(s):
+    return bool(s.get("show_time") or s.get("show_date"))
 
 
 _qr_cache = {}
@@ -494,15 +606,29 @@ def draw_corner_qr(canvas, s, url):
     corner = s.get("qr_corner") or "tr"
     x = pad if corner[1] == "l" else W - pad - bw
     y = pad if corner[0] == "t" else H - pad - bh
-    if corner == "br" and s.get("show_clock"):
-        y -= int(H // 22 * 3.2)  # au-dessus de l'heure
-    elif corner == "bl" and s.get("show_caption"):
-        y -= int(H // 22 * 1.4)  # au-dessus de la date de la photo
-    y = max(pad, y)
+    used = canvas.info.get("cadre_occupe", {}).get(corner, 0)  # heure, date, date de la photo
+    if used:
+        y = used + pad // 2 if corner[0] == "t" else H - used - pad // 2 - bh
+    y = max(pad, min(y, H - pad - bh))
     canvas.paste(Image.new("RGB", (bw, bh), (20, 24, 32)), (x, y))
     canvas.paste(qr, (x + (bw - qsize) // 2, y + pad))
     d.text((x + bw // 2, y + pad + qsize + lh // 2), label, font=f, fill=(255, 255, 255), anchor="mm")
     return canvas
+
+
+def decorate(base, s, caption, boxes, keep=False):
+    """Photo(s) composée(s) + heure, date, dates des photos, puis QR code ou encart
+    Wi-Fi. keep : on dessine sur une copie, pour redessiner l'heure plus tard."""
+    frame = draw_overlays(base.copy() if keep else base, s, caption, boxes)
+    ssid = ap_ssid()
+    if ssid:  # Wi-Fi perdu : on garde les photos mais on indique comment reconnecter
+        return draw_ap_banner(frame, ssid)
+    url = corner_qr_url(s)
+    return draw_corner_qr(frame, s, url) if url else frame
+
+
+def minute_now():
+    return time.strftime("%Y%m%d%H%M")
 
 
 def network_info():
@@ -798,7 +924,7 @@ def main():
         rot = int(s.get("rotation", 0) or 0)
         size = logical_size(phys, rot)
         want = pair_orientation(s, size)  # photos affichées par deux (option)
-        frame = None
+        frame = live = None
         if n == 0 and not requested:
             current = current2 = None
             frame = compose_welcome(size, s, 0)
@@ -815,23 +941,17 @@ def main():
                     q = pl.partner(p, want) if want and photo_orientation(p) == want else None
                     if q:
                         try:
-                            frame = compose_pair([path, os.path.join(cc.PHOTOS_DIR, *q)], size, s)
-                            frame = draw_overlays(frame, s, [cc.caption_from_name(p[1]),
-                                                             cc.caption_from_name(q[1])],
-                                                  pair_boxes(size))
+                            base = compose_pair([path, os.path.join(cc.PHOTOS_DIR, *q)], size, s)
+                            deco = ([cc.caption_from_name(p[1]), cc.caption_from_name(q[1])],
+                                    pair_boxes(size))
                         except Exception as e:  # la 2e photo est illisible : la 1re seule
                             log("paire impossible avec %s : %s" % (q[1], e))
                             pl.pairs.pop(p, None)
                             q = None
                     if not q:
-                        frame = draw_overlays(compose_photo(path, size, s), s, cc.caption_from_name(p[1]))
-                    ssid = ap_ssid()
-                    if ssid:  # Wi-Fi perdu : on garde les photos mais on indique comment reconnecter
-                        frame = draw_ap_banner(frame, ssid)
-                    else:
-                        url = corner_qr_url(s)
-                        if url:
-                            frame = draw_corner_qr(frame, s, url)
+                        base, deco = compose_photo(path, size, s), (cc.caption_from_name(p[1]), None)
+                    live = (base, deco) if needs_clock(s) else None  # heure/date tenues à jour
+                    frame = decorate(base, s, *deco, keep=bool(live))
                     current, current2 = p, q
                     break
                 except Exception as e:
@@ -852,6 +972,7 @@ def main():
         else:
             backend.show(frame)
         prev_frame = frame
+        shown_at = minute_now()
         try:
             cc.write_json(cc.CURRENT_FILE, {
                 "album": current[0] if current else None,
@@ -919,6 +1040,11 @@ def main():
                 break
             if os.path.exists(cc.AP_FILE) != ap_was:
                 break  # Wi-Fi perdu ou retrouvé : on met l'écran à jour tout de suite
+            if live and minute_now() != shown_at:
+                # nouvelle minute : on redessine seulement l'heure et la date sur la même photo
+                shown_at = minute_now()
+                prev_frame = to_physical(decorate(live[0], s, *live[1], keep=True), rot)
+                backend.show(prev_frame)
             time.sleep(0.25)
 
 

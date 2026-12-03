@@ -37,6 +37,7 @@ except AttributeError:
 AUTH_FILE = os.path.join(cc.CONFIG_DIR, "auth.json")
 SECRET_FILE = os.path.join(cc.CONFIG_DIR, "secret.key")
 INCOMING = os.path.join(cc.DATA_DIR, ".incoming")
+FONT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "fonts")
 ON_DEVICE = os.environ.get("CADRE_ON_DEVICE", "0") == "1"
 
 cc.ensure_dirs()
@@ -380,7 +381,7 @@ def reglages():
             s["rotation"] = 0
         s["pair_photos"] = bool(f.get("pair_photos"))
         s["albums"] = [a for a in f.getlist("albums") if a in cc.list_albums()]
-        s["show_clock"] = bool(f.get("show_clock"))
+        _text_settings(s, f)
         s["show_caption"] = bool(f.get("show_caption"))
         s["event_mode"] = bool(f.get("event_mode"))
         s["schedule_enabled"] = bool(f.get("schedule_enabled"))
@@ -403,6 +404,36 @@ def reglages():
         return redirect(url_for("reglages"))
     return render_template("reglages.html", s=s, albums=cc.list_albums(),
                            qr_link=cc.qr_url(s.get("qr_mode"), _ip_for_qr(), cc.invite_token()))
+
+
+def _text_settings(s, f):
+    """Heure et date de l'écran : chacune ses réglages, valeurs inconnues ignorées."""
+    s.pop("show_clock", None)  # ancien réglage commun
+    for p, formats in (("time", cc.TIME_FORMATS), ("date", cc.DATE_FORMATS)):
+        s["show_" + p] = bool(f.get("show_" + p))
+        s[p + "_italic"] = bool(f.get(p + "_italic"))
+        for k, ok in (("pos", cc.TEXT_POSITIONS), ("size", cc.TEXT_SIZES), ("font", cc.TEXT_FONTS),
+                      ("weight", cc.TEXT_WEIGHTS), ("effect", cc.TEXT_EFFECTS), ("format", formats)):
+            if f.get(p + "_" + k) in ok:
+                s[p + "_" + k] = f.get(p + "_" + k)
+        c = (f.get(p + "_color") or "").lower()
+        if len(c) == 7 and c[0] == "#" and all(x in "0123456789abcdef" for x in c[1:]):
+            s[p + "_color"] = c
+
+
+@app.route("/police/<name>")
+@admin_required
+def police(name):
+    """Polices de l'heure et de la date, pour l'aperçu de la page Affichage."""
+    if name in ("dejavu.ttf", "dejavu-bold.ttf"):  # « Classique » : police du système
+        name = "DejaVuSans%s.ttf" % ("-Bold" if "bold" in name else "")
+        return send_from_directory("/usr/share/fonts/truetype/dejavu", name, max_age=86400)
+    return send_from_directory(FONT_DIR, name, max_age=86400)
+
+
+# exemples de format dans la page Affichage
+app.jinja_env.globals.update(format_time=cc.format_time, format_date=cc.format_date,
+                             maintenant=datetime.datetime.now)
 
 
 def _new_invite(active):
