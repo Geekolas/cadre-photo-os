@@ -348,6 +348,7 @@ def reglages():
             s["rotation"] = r if r in (0, 90, 180, 270) else 0
         except ValueError:
             s["rotation"] = 0
+        s["pair_photos"] = bool(f.get("pair_photos"))
         s["albums"] = [a for a in f.getlist("albums") if a in cc.list_albums()]
         s["show_clock"] = bool(f.get("show_clock"))
         s["show_caption"] = bool(f.get("show_caption"))

@@ -33,6 +33,7 @@
   <label>Rotation de l'écran
     <select name="rotation">{% for r in [0, 90, 180, 270] %}<option value="{{ r }}" {{ 'selected' if s.rotation == r }}>{{ r }}°</option>{% endfor %}</select>
   </label>
+  <label class="check"><input type="checkbox" name="pair_photos" {{ 'checked' if s.pair_photos }}> Deux photos à la fois : 2 portraits côte à côte (écran à 0° ou 180°), 2 paysages l'un au-dessus de l'autre (écran à 90° ou 270°)</label>
   <fieldset>
     <legend>Albums diffusés (aucun coché = tous)</legend>
     {% for a in albums %}<label class="check"><input type="checkbox" name="albums" value="{{ a }}" {{ 'checked' if a in s.albums }}> {{ a }}</label>{% endfor %}

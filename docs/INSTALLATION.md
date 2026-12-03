@@ -164,6 +164,7 @@ L'onglet **Affichage** permet de choisir, avec un effet immédiat :
 - le **fondu** entre les photos ;
 - le **cadrage** : photo entière avec un fond flou, ou plein écran rogné ;
 - la **rotation** de l'écran, si le cadre est accroché en portrait ;
+- **deux photos à la fois** (option) : sur un écran en largeur (0° ou 180°), deux photos portrait côte à côte ; sur un écran en hauteur (90° ou 270°), deux photos paysage l'une au-dessus de l'autre. Les autres photos restent seules ;
 - les **albums diffusés** ;
 - l'**heure et la date** à l'écran ;
 - la **mise en veille la nuit**, par exemple écran éteint de 23 h à 7 h.

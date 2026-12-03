@@ -123,7 +123,12 @@ let V = {list: [], i: 0};
 const vurl = (kind, p) => "/" + kind + "/" + encodeURIComponent(p.album) + "/" + encodeURIComponent(p.photo);
 function caption(n) { const m = n.match(/^(\d{4})(\d\d)(\d\d)-/); return m ? m[3] + "/" + m[2] + "/" + m[1] : n; }
 function openViewer(list, i) { V = {list, i}; document.getElementById("viewer").hidden = false; document.body.style.overflow = "hidden"; render(); }
-function openNow() { if (NOW.photo) openViewer([{album: NOW.album, photo: NOW.photo}], 0); }
+function openNow() {
+  if (!NOW.photo) return;
+  const l = [{album: NOW.album, photo: NOW.photo}];
+  if (NOW.photo2) l.push({album: NOW.album2, photo: NOW.photo2});  // deux photos à l'écran
+  openViewer(l, 0);
+}
 function closeViewer() { document.getElementById("viewer").hidden = true; document.body.style.overflow = ""; }
 function step(d) { const k = V.i + d; if (k >= 0 && k < V.list.length) { V.i = k; render(); } }
 function render() {
@@ -137,7 +142,7 @@ function render() {
 }
 function updState() {
   if (document.getElementById("viewer").hidden || !V.list.length) return;
-  const p = V.list[V.i], on = NOW.album === p.album && NOW.photo === p.photo;
+  const p = V.list[V.i], on = (NOW.album === p.album && NOW.photo === p.photo) || (NOW.album2 === p.album && NOW.photo2 === p.photo);
   document.getElementById("v-state").textContent = on ? "✓ Affichée sur le cadre" + (NOW.paused ? " (en pause)" : "") : "";
   document.getElementById("v-show").hidden = on;
 }
@@ -145,7 +150,7 @@ async function showOnFrame() {
   const p = V.list[V.i], b = document.getElementById("v-show");
   b.disabled = true; b.textContent = "Envoi au cadre…";
   try { await api("/api/control", {cmd: "show", album: p.album, photo: p.photo}); } finally { b.disabled = false; b.textContent = "📺 Afficher sur le cadre"; }
-  NOW = Object.assign({}, NOW, {album: p.album, photo: p.photo}); updState();
+  NOW = Object.assign({}, NOW, {album: p.album, photo: p.photo, album2: null, photo2: null}); updState();
   setTimeout(refreshNow, 1500);
 }
 document.addEventListener("keydown", e => {
