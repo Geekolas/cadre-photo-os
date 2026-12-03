@@ -53,6 +53,9 @@
     <label>Coin
       <select name="qr_corner">{% for v, t in [('tr', 'En haut à droite'), ('tl', 'En haut à gauche'), ('br', 'En bas à droite'), ('bl', 'En bas à gauche')] %}<option value="{{ v }}" {{ 'selected' if s.qr_corner == v }}>{{ t }}</option>{% endfor %}</select>
     </label>
+    <label>Taille
+      <select name="qr_size">{% for v, t in [('s', 'Petit'), ('m', 'Moyen'), ('l', 'Grand')] %}<option value="{{ v }}" {{ 'selected' if (s.qr_size or 'm') == v }}>{{ t }}</option>{% endfor %}</select>
+    </label>
     <p class="muted small">Un invité peut ajouter des photos et supprimer les siennes, sans voir l'affichage, le système ni les comptes. Choisir « Aucun » ou « Standard » coupe aussitôt l'accès des invités ; le réactiver crée un nouveau QR code.</p>
     {% if qr_link %}
     <div class="row qr">
