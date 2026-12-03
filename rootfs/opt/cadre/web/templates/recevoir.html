@@ -5,6 +5,8 @@
 #recevoir .rec-row { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
 #recevoir .rec-row > div:first-child { flex: 1 1 140px; min-width: 0; overflow-wrap: anywhere; }
 #recevoir .rec-row button { margin: 0; }
+#recevoir .rec-thumbs { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; }
+#recevoir .rec-thumbs img { width: 72px; height: 72px; object-fit: cover; border-radius: 8px; background: var(--line); }
 #recevoir .ok { color: #2e8b3d; }
 </style>
 {% macro compte_select(id, current) -%}
@@ -16,6 +18,15 @@
 {% macro etat(st) -%}
 {% if st.message %}<p class="small {{ 'ok' if st.ok else 'err' }}">{{ st.message }}{% if st.at %} <span class="muted">({{ st.at }})</span>{% endif %}</p>{% endif %}
 {% if st.last_photo %}<p class="small muted">Dernière photo reçue : {{ st.last_photo }}</p>{% endif %}
+{%- endmacro %}
+{% macro bloques(canal, ch) -%}
+{% if ch.blocked %}
+<details class="small"><summary>Bloqués ({{ ch.blocked|length }}) : ignorés sans rien proposer</summary>
+<div>{% for id, p in ch.blocked.items() %}
+  <div class="rec-row"><div>{{ p.name }}{% if canal == 'mail' %}<br><span class="muted small">{{ id }}</span>{% endif %}<br><span class="muted small">bloqué le {{ p.at }}</span></div>
+    <span class="row"><button onclick="recDrop({{ canal|tojson|forceescape }}, {{ id|tojson|forceescape }}, 'unblock')">Débloquer</button></span></div>{% endfor %}
+</div></details>
+{% endif %}
 {%- endmacro %}
 <section class="card" id="recevoir">
   <h2>Recevoir des photos par Telegram et e-mail</h2>
@@ -38,7 +49,8 @@
     <div class="rec-row"><div>{{ p.name }} <span class="muted small">{{ p.detail }}</span><br><span class="muted small">{{ p.at }}</span></div>
       {{ compte_select(id, '') }}
       <span class="row"><button class="primary" style="margin:0" onclick="recAllow('telegram', {{ id|tojson|forceescape }})">Accepter</button>
-        <button onclick="recDrop('telegram', {{ id|tojson|forceescape }}, 'refuse')">Refuser</button></span></div>{% endfor %}
+        <button onclick="recDrop('telegram', {{ id|tojson|forceescape }}, 'refuse')">Ignorer</button>
+        <button class="danger" onclick="recDrop('telegram', {{ id|tojson|forceescape }}, 'block')">Bloquer</button></span></div>{% endfor %}
   </div>
   {% endif %}
   {% if tg.allowed %}
@@ -49,6 +61,7 @@
         <button class="danger" onclick="recDrop('telegram', {{ id|tojson|forceescape }}, 'remove')">Retirer</button></span></div>{% endfor %}
   </div>
   {% elif not tg.pending %}<p class="muted small">Personne n'est encore autorisé.</p>{% endif %}
+  {{ bloques('telegram', tg) }}
   <p class="small row"><button onclick="recCheck('telegram')">Vérifier la connexion</button>
     <button class="danger" onclick="recTelegram('')">Désactiver Telegram</button></p>
   {% else %}
@@ -67,27 +80,35 @@
   <p>Adresse du cadre : <b>{{ ml.address }}</b> <span class="muted small">(relevée toutes les 3 minutes)</span></p>
   {{ etat(ml.status) }}
   <p class="muted small">Envoyez un e-mail normal à cette adresse avec les photos en pièce jointe. L'objet devient la légende ; le texte est ignoré.</p>
+  {% if ml.pending %}
+  <p><b>E-mails avec photos à trier</b> <span class="muted small">(expéditeurs inconnus)</span></p>
+  <p class="muted small">« Autoriser » met l'adresse dans la liste blanche : ses photos ci-dessous arrivent sur le cadre, et ses prochains e-mails aussi. « Bloquer » la met dans la liste noire : ses e-mails seront ignorés sans plus apparaître ici. Vous pourrez changer d'avis plus bas.</p>
+  <div>
+  {% for addr, p in ml.pending.items()|reverse %}
+    <div class="rec-row"><div><b>{{ p.name }}</b> <span class="muted small">{{ addr }}</span><br>
+      <span class="small">{% if p.subject %}« {{ p.subject }} » · {% endif %}{{ p.n or p.files|length }} photo{{ 's' if (p.n or p.files|length) > 1 }}</span> <span class="muted small">· {{ p.at }}</span></div>
+      {% if p.files %}<div class="rec-thumbs">{% for it in p.files %}<img loading="lazy" alt="" src="/recevoir/attente/mail/{{ p.hid }}/{{ it.f }}">{% endfor %}</div>{% endif %}
+      {{ compte_select(addr, '') }}
+      <span class="row"><button class="primary" onclick="recAllow('mail', {{ addr|tojson|forceescape }})">Autoriser</button>
+        <button class="danger" onclick="recDrop('mail', {{ addr|tojson|forceescape }}, 'block')">Bloquer</button>
+        <button onclick="recDrop('mail', {{ addr|tojson|forceescape }}, 'refuse')" title="Effacer sans décider">Effacer</button></span></div>{% endfor %}
+  </div>
+  {% endif %}
   {% if ml.allowed %}
-  <p><b>Expéditeurs acceptés</b></p>
+  <p><b>Liste blanche</b> <span class="muted small">(expéditeurs autorisés)</span></p>
   <div>{% for addr, p in ml.allowed.items() %}
     <div class="rec-row"><div>{{ p.name }}<br><span class="muted small">{{ addr }}</span></div>{{ compte_select(addr, p.account) }}
       <span class="row"><button onclick="recAllow('mail', {{ addr|tojson|forceescape }}, {{ p.name|tojson|forceescape }})">Enregistrer</button>
         <button class="danger" onclick="recDrop('mail', {{ addr|tojson|forceescape }}, 'remove')">Retirer</button></span></div>{% endfor %}
   </div>
-  {% else %}<p class="err small">Aucun expéditeur accepté : ajoutez au moins une adresse, les autres e-mails sont ignorés.</p>{% endif %}
-  {% if ml.pending %}
-  <p><b>E-mails ignorés récemment</b> <span class="muted small">(expéditeurs inconnus)</span></p>
-  <div>{% for addr, p in ml.pending.items() %}
-    <div class="rec-row"><div>{{ p.name }}<br><span class="muted small">{{ addr }} · {{ p.at }}</span></div>{{ compte_select(addr, '') }}
-      <span class="row"><button onclick="recAllow('mail', {{ addr|tojson|forceescape }})">Accepter</button>
-        <button onclick="recDrop('mail', {{ addr|tojson|forceescape }}, 'refuse')">Effacer</button></span></div>{% endfor %}
-  </div>
-  {% endif %}
-  <p><b>Ajouter un expéditeur</b></p>
+  {% elif not ml.pending %}<p class="muted small">Personne n'est encore autorisé : envoyez un e-mail avec une photo à l'adresse du cadre, il apparaîtra ici pour que vous l'autorisiez.</p>{% endif %}
+  {{ bloques('mail', ml) }}
+  <details class="small"><summary>Ajouter une adresse à la main</summary>
   <span class="row"><input id="ml-new" type="email" placeholder="adresse@exemple.fr" style="flex:2">
     <input id="ml-new-name" placeholder="Nom (ex. Mamie)" style="flex:1">
     {{ compte_select('__new', '') }}
     <button class="primary" style="margin:0" onclick="recAddMail()">Ajouter</button></span>
+  </details>
   <p class="small row"><button onclick="recCheck('mail')">Relever maintenant</button>
     <button class="danger" onclick="recMail(true)">Désactiver l'e-mail</button></p>
   {% endif %}
@@ -130,7 +151,8 @@ async function recMail(off) {
   } finally { b.disabled = false; b.textContent = "Enregistrer et tester"; }
 }
 async function recAllow(canal, id, name) {
-  await api("/api/recevoir", {action: "allow", canal, id, name: name || "", account: recAccount(id)});
+  const j = await api("/api/recevoir", {action: "allow", canal, id, name: name || "", account: recAccount(id)});
+  if (j.photos) alert(j.photos + (j.photos > 1 ? " photos arrivent" : " photo arrive") + " sur le cadre.");
   location.reload();
 }
 async function recAddMail() {
@@ -139,7 +161,8 @@ async function recAddMail() {
   location.reload();
 }
 async function recDrop(canal, id, action) {
-  if (action === "remove" && !confirm("Retirer cette personne ? Ses photos déjà reçues restent sur le cadre.")) return;
+  if (action === "remove" && !confirm("Retirer de la liste blanche ? Ses photos déjà reçues restent sur le cadre ; ses prochains envois vous seront de nouveau proposés.")) return;
+  if (action === "block" && !confirm("Bloquer ? Ses envois seront ignorés sans plus vous être proposés. Vous pourrez le débloquer plus bas.")) return;
   await api("/api/recevoir", {action, canal, id});
   location.reload();
 }
