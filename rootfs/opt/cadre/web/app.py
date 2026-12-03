@@ -15,6 +15,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import cadre_common as cc  # noqa: E402
+import recevoir  # noqa: E402
 
 from flask import (Flask, abort, flash, g, jsonify, redirect, render_template,  # noqa: E402
                    request, send_from_directory, session, url_for)
@@ -115,6 +116,8 @@ def current_user():
 def display_name(key, users):
     if key and key.startswith("invite:"):
         return GUEST_NAME
+    if key and key.startswith("recu:"):  # reçue par Telegram ou e-mail, sans compte associé
+        return key[5:]
     return (users.get(key) or {}).get("name", "") if key else ""
 
 
@@ -469,7 +472,127 @@ def systeme():
                            nets=_wifi_list(), screen=cc.read_json(cc.SCREEN_FILE, {}) or {},
                            errors=errors, maj=_update_info(),
                            auto_update=cc.load_settings().get("auto_update", True),
-                           update_time=cc.load_settings().get("update_time") or "03:30")
+                           update_time=cc.load_settings().get("update_time") or "03:30",
+                           rec=recevoir.public_view(), albums=cc.list_albums(),
+                           accounts=sorted(((k, u["name"]) for k, u in load_users().items()),
+                                           key=lambda a: a[1].casefold()))
+
+
+# --------------------------------------------------------------------------
+# Recevoir des photos par Telegram et par e-mail (le travail est fait par recevoir.py)
+# --------------------------------------------------------------------------
+@app.route("/api/recevoir", methods=["POST"])
+@admin_required
+def api_recevoir():
+    d = request.get_json(force=True, silent=True) or {}
+    action = d.get("action")
+    canal = d.get("canal")
+    if action == "telegram":
+        token = "".join((d.get("token") or "").split())
+        if not token:  # désactiver
+            recevoir.update(lambda c: c.__setitem__("telegram", {
+                "allowed": c["telegram"]["allowed"], "pending": {}}))
+            recevoir.status["telegram"].clear()
+            return jsonify(ok=True)
+        if not ON_DEVICE and token == "test":
+            bot = "CadreTestBot"
+        else:
+            try:
+                bot = recevoir.tg_check_token(token)
+            except recevoir.TelegramError:
+                return jsonify(error="Telegram refuse ce code. Recopiez-le exactement depuis @BotFather."), 400
+            except Exception:
+                return jsonify(error="Impossible de joindre Telegram : le cadre est-il connecté à internet ?"), 400
+
+        def f(c):
+            t = c["telegram"]
+            if t.get("token") != token:
+                t["offset"] = 0
+            t["token"], t["bot"] = token, bot
+        recevoir.update(f)
+        recevoir.status["telegram"].clear()
+        recevoir.wake("telegram")
+        return jsonify(ok=True, bot=bot)
+    if action == "mail":
+        addr = (d.get("address") or "").strip().lower()
+        pwd = d.get("password") or ""
+        server = "".join((d.get("server") or "").split())
+        if not addr:  # désactiver
+            recevoir.update(lambda c: c.__setitem__("mail", {
+                "allowed": c["mail"]["allowed"], "pending": {}}))
+            recevoir.status["mail"].clear()
+            return jsonify(ok=True)
+        if not recevoir.is_allowed_address(addr):
+            return jsonify(error="Adresse e-mail invalide."), 400
+        old = recevoir.load()["mail"]
+        if not pwd and old.get("address") == addr:
+            pwd = old.get("password") or ""  # mot de passe inchangé
+        if not pwd:
+            return jsonify(error="Mot de passe manquant."), 400
+        if ON_DEVICE:
+            err = recevoir.mail_test(addr, pwd, server)
+            if err:
+                return jsonify(error=err), 400
+
+        def f(c):
+            m = c["mail"]
+            if m.get("address") != addr:
+                m["since"] = datetime.date.today().isoformat()
+                m.pop("state", None)
+            m.update(address=addr, password=pwd, server=server)
+        recevoir.update(f)
+        recevoir.status["mail"].clear()
+        recevoir.wake("mail")
+        return jsonify(ok=True)
+    if action == "options":
+        album = cc.safe_name(d.get("album", ""))
+        if album not in cc.list_albums():
+            return jsonify(error="album inconnu"), 400
+
+        def f(c):
+            c["album"], c["show_now"] = album, bool(d.get("show_now"))
+        recevoir.update(f)
+        return jsonify(ok=True)
+    if action == "check":
+        recevoir.wake(canal if canal in recevoir.CHANNELS else None)
+        return jsonify(ok=True)
+    if canal not in recevoir.CHANNELS:
+        return jsonify(error="canal inconnu"), 400
+    key = str(d.get("id") or "").strip()
+    if canal == "mail":
+        key = key.lower()
+    name = clean_name(d.get("name", ""))
+    account = d.get("account") or ""
+    if account and account not in load_users():
+        return jsonify(error="compte inconnu"), 400
+    if action == "allow":  # accepter une demande, ou ajouter une adresse e-mail
+        if canal == "mail" and not recevoir.is_allowed_address(key):
+            return jsonify(error="Adresse e-mail invalide."), 400
+
+        def f(c):
+            ch = c[canal]
+            p = ch["pending"].pop(key, None)
+            if canal == "telegram" and p is None and key not in ch["allowed"]:
+                return None
+            entry = ch["allowed"].setdefault(key, {})
+            entry["name"] = name or (p or {}).get("name") or entry.get("name") or key.split("@")[0]
+            entry["account"] = account
+            return entry
+        entry = recevoir.update(f)
+        if entry is None:
+            return jsonify(error="demande introuvable"), 404
+        if canal == "telegram" and ON_DEVICE:
+            token = recevoir.load()["telegram"].get("token")
+            if token:
+                recevoir.tg_send(token, key, "C'est bon, vous pouvez m'envoyer des photos : "
+                                             "elles s'afficheront sur le cadre !")
+        return jsonify(ok=True)
+    if action in ("refuse", "remove"):
+        def f(c):
+            c[canal]["pending" if action == "refuse" else "allowed"].pop(key, None)
+        recevoir.update(f)
+        return jsonify(ok=True)
+    return jsonify(error="action inconnue"), 400
 
 
 # --------------------------------------------------------------------------
@@ -641,9 +764,10 @@ def _is_heic(path, filename):
         return False
 
 
-def process_upload(fs, album):
+def process_upload(fs, album, stem=None):
     """Enregistre une photo : orientation EXIF appliquée, redimensionnée pour l'écran,
-    métadonnées (GPS compris) supprimées, nom préfixé par la date de prise de vue."""
+    métadonnées (GPS compris) supprimées, nom préfixé par la date de prise de vue.
+    stem remplace le nom d'origine (« ~légende » pour une photo avec légende)."""
     orig = fs.filename or "photo"
     fd, tmp = tempfile.mkstemp(dir=INCOMING)
     os.close(fd)
@@ -683,7 +807,7 @@ def process_upload(fs, album):
         if r < 1:
             im = im.resize((max(1, round(im.width * r)), max(1, round(im.height * r))), RESAMPLE)
         date = date or datetime.datetime.now()
-        stem = cc.safe_name(os.path.splitext(os.path.basename(orig))[0], 60) or "photo"
+        stem = cc.safe_name(stem or os.path.splitext(os.path.basename(orig))[0], 60) or "photo"
         base = "%s_%s" % (date.strftime("%Y%m%d-%H%M%S"), stem)
         adir = os.path.join(cc.PHOTOS_DIR, album)
         name = base + ".jpg"
@@ -705,6 +829,36 @@ def process_upload(fs, album):
         for p in (tmp, conv, (tmp + "-1.jpg")):
             if p and os.path.exists(p):
                 os.unlink(p)
+
+
+class _Received:
+    """Photo reçue par Telegram ou e-mail, présentée comme un fichier envoyé par la page web."""
+    def __init__(self, data, filename):
+        self.data, self.filename = data, filename
+
+    def save(self, path):
+        with open(path, "wb") as f:
+            f.write(self.data)
+
+
+def _import_received(data, filename, album, entry, caption=""):
+    """Ajoute une photo reçue (voir recevoir.py) : même traitement qu'un envoi depuis la
+    page web, rattachée au compte associé à l'expéditeur, sinon à son nom."""
+    album = cc.safe_name(album) or cc.DEFAULT_ALBUM
+    os.makedirs(os.path.join(cc.PHOTOS_DIR, album), exist_ok=True)
+    caption = " ".join((caption or "").split())
+    name = process_upload(_Received(data, filename), album, stem=("~" + caption) if caption else None)
+    acc = entry.get("account")
+    owner = acc if acc and acc in load_users() else "recu:" + (clean_name(entry.get("name")) or "?")
+    _update_owners(lambda o: o.__setitem__(album + "/" + name, owner))
+    return name
+
+
+def _notify_received(album, names):
+    if names and recevoir.load().get("show_now"):
+        _poke("show:" + json.dumps([album, names[0]]))  # affichée tout de suite
+    else:
+        _poke()
 
 
 @app.route("/api/upload", methods=["POST"])
@@ -1031,6 +1185,7 @@ def caption(n):
 
 
 if __name__ == "__main__":
+    recevoir.start(_import_received, _notify_received)
     port = int(os.environ.get("CADRE_PORT", "80"))
     try:
         from waitress import serve

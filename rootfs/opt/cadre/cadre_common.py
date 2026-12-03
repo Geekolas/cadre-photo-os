@@ -150,11 +150,17 @@ def list_hidden():
 
 
 def caption_from_name(fname):
-    """Légende lisible à partir du nom 'AAAAMMJJ-HHMMSS_nom.jpg'."""
+    """Légende lisible à partir du nom 'AAAAMMJJ-HHMMSS_nom.jpg' : la date, précédée
+    du texte quand le nom est 'AAAAMMJJ-HHMMSS_~texte.jpg' (photo reçue avec légende)."""
     base = os.path.splitext(fname)[0]
     m = re.match(r"^(\d{4})(\d{2})(\d{2})-\d{6}_(.*)$", base)
     if m:
-        return "%s/%s/%s" % (m.group(3), m.group(2), m.group(1))
+        date = "%s/%s/%s" % (m.group(3), m.group(2), m.group(1))
+        if m.group(4).startswith("~"):
+            text = re.sub(r"-\d{1,3}$", "", m.group(4)[1:]).strip()  # « -2 » : nom en double
+            if text:
+                return "%s · %s" % (text, date)
+        return date
     return base
 
 

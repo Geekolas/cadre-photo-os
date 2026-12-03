@@ -27,6 +27,7 @@ jobs:
           python-version: "3.11"
       - run: pip install flask pillow qrcode numpy
       - run: python tests/test_cadre.py
+      - run: python tests/test_recevoir.py
 
   image:
     needs: tests

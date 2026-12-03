@@ -121,7 +121,12 @@ function tapPhoto(f, e) {
 // Visionneuse
 let V = {list: [], i: 0};
 const vurl = (kind, p) => "/" + kind + "/" + encodeURIComponent(p.album) + "/" + encodeURIComponent(p.photo);
-function caption(n) { const m = n.match(/^(\d{4})(\d\d)(\d\d)-/); return m ? m[3] + "/" + m[2] + "/" + m[1] : n; }
+function caption(n) {
+  const m = n.match(/^(\d{4})(\d\d)(\d\d)-\d{6}_(~?)(.*?)(-\d{1,3})?\.\w+$/);
+  if (!m) { const o = n.match(/^(\d{4})(\d\d)(\d\d)-/); return o ? o[3] + "/" + o[2] + "/" + o[1] : n; }
+  const d = m[3] + "/" + m[2] + "/" + m[1];
+  return m[4] && m[5].trim() ? m[5].trim() + " · " + d : d;
+}
 function openViewer(list, i) { V = {list, i}; document.getElementById("viewer").hidden = false; document.body.style.overflow = "hidden"; render(); }
 function openNow() { if (NOW.photo) openViewer([{album: NOW.album, photo: NOW.photo}], 0); }
 function closeViewer() { document.getElementById("viewer").hidden = true; document.body.style.overflow = ""; }
