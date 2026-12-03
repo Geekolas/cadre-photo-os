@@ -33,6 +33,18 @@ async function api(url, data) {
   if (!r.ok) { alert(j.error || ("Erreur " + r.status)); throw new Error(j.error); }
   return j;
 }
+// Bouton œil : afficher ou masquer chaque champ mot de passe pendant la saisie.
+document.querySelectorAll('input[type=password]').forEach(i => {
+  const w = document.createElement("span"); w.className = "pw";
+  if (i.style.flex) { w.style.flex = i.style.flex; i.style.flex = ""; }
+  i.replaceWith(w); w.append(i);
+  const b = document.createElement("button"); b.type = "button"; b.className = "eye";
+  const maj = () => { const vu = i.type === "text"; b.textContent = vu ? "🙈" : "👁️";
+    b.title = vu ? "Masquer le mot de passe" : "Afficher le mot de passe"; b.setAttribute("aria-label", b.title); b.setAttribute("aria-pressed", vu); };
+  b.onclick = () => { i.type = i.type === "password" ? "text" : "password"; maj(); i.focus(); };
+  if (i.form) i.form.addEventListener("submit", () => { i.type = "password"; maj(); });
+  maj(); w.append(b);
+});
 </script>
 {% block scripts %}{% endblock %}
 </body>
