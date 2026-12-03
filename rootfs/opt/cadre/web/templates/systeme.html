@@ -18,11 +18,16 @@
     {%- else %}Pas encore vérifié.{% endif %}</p>
   <span class="row">
     <button id="maj-check" onclick="majCheck()" {{ 'disabled' if maj.busy }}>Rechercher une mise à jour</button>
-    <button id="maj-install" class="primary" onclick="majInstall()" {{ 'hidden' if not maj.available }} {{ 'disabled' if maj.busy }}>Mettre à jour{{ ' vers ' ~ maj.latest if maj.latest }}</button>
+    <button id="maj-install" class="primary" onclick="majInstall()" {{ 'disabled' if maj.busy }}>{{ 'Mettre à jour vers ' ~ maj.latest if maj.available else 'Mettre à jour maintenant' }}</button>
   </span>
-  <label class="small"><input type="checkbox" id="maj-auto" {{ 'checked' if auto_update }} onchange="majAuto(this.checked)"> Installer automatiquement les nouvelles versions (la nuit, vers 3 h 30)</label>
+  <label class="small"><input type="checkbox" id="maj-auto" {{ 'checked' if auto_update }} onchange="majAuto(this.checked)"> Installer automatiquement les nouvelles versions</label>
+  <span class="row small">Chaque jour à <input type="time" id="maj-heure" value="{{ update_time }}" style="width:auto"> <button onclick="majHeure()">Enregistrer l'heure</button></span>
+  <p class="muted small">Si le cadre est éteint à cette heure-là, il se met à jour dès qu'il est rallumé.</p>
   <p class="muted small">Seul le programme du cadre est remplacé : photos, comptes, Wi-Fi et réglages sont conservés. Si la nouvelle version ne démarre pas, le cadre revient tout seul à la précédente.</p>
-  {% if maj.previous %}<p class="small"><button onclick="majRollback()" {{ 'disabled' if maj.busy }}>Revenir à la version {{ maj.previous }}</button></p>{% endif %}
+  <p class="small row">
+    <button onclick="majReinstall()" {{ 'disabled' if maj.busy }}>Réinstaller la version {{ maj.version }}</button>
+    {% if maj.previous %}<button onclick="majRollback()" {{ 'disabled' if maj.busy }}>Revenir à la version {{ maj.previous }}</button>{% endif %}
+  </p>
 </section>
 
 <section class="card">
@@ -77,8 +82,7 @@ function majShow(j) {
   else if (j.available) { msg.textContent = "Nouvelle version disponible : " + j.latest; }
   else msg.textContent = j.checked_at ? "Le cadre est à jour (vérifié le " + j.checked_at + ")." : "Pas encore vérifié.";
   msg.className = j.state === "error" ? "err" : (j.busy || j.available ? "flash" : "muted");
-  inst.hidden = !j.available;
-  if (j.latest) inst.textContent = "Mettre à jour vers " + j.latest;
+  inst.textContent = j.available ? "Mettre à jour vers " + j.latest : "Mettre à jour maintenant";
   document.querySelectorAll("#maj button").forEach(b => b.disabled = !!j.busy);
 }
 async function majCheck() {
@@ -97,10 +101,17 @@ async function majFollow(before) {
   }
 }
 async function majInstall() {
-  if (!confirm("Installer la nouvelle version ? Le diaporama s'interrompt quelques secondes. Les photos et les réglages sont conservés.")) return;
+  if (!confirm("Chercher et installer tout de suite la dernière version ? S'il y en a une, le diaporama s'interrompt quelques secondes. Les photos et les réglages sont conservés.")) return;
   const before = document.getElementById("maj-version").textContent;
   await api("/api/maj", {action: "install"});
-  majShow({version: before, busy: true, message: "Installation en cours…"});
+  majShow({version: before, busy: true, message: "Recherche et installation de la mise à jour…"});
+  majFollow(before);
+}
+async function majReinstall() {
+  if (!confirm("Retélécharger et réinstaller la version actuelle ? Le diaporama s'interrompt quelques secondes. Les photos et les réglages sont conservés.")) return;
+  const before = document.getElementById("maj-version").textContent;
+  await api("/api/maj", {action: "reinstall"});
+  majShow({version: before, busy: true, message: "Réinstallation de la version " + before + "…"});
   majFollow(before);
 }
 async function majRollback() {
@@ -109,6 +120,10 @@ async function majRollback() {
   await api("/api/maj", {action: "rollback"});
   majShow({version: before, busy: true, message: "Retour à la version précédente…"});
   majFollow(before);
+}
+async function majHeure() {
+  const j = await api("/api/maj", {action: "time", time: document.getElementById("maj-heure").value});
+  alert("Mise à jour automatique chaque jour à " + j.update_time.replace(":", " h ") + ".");
 }
 async function majAuto(on) { await api("/api/maj", {action: "auto", on}); }
 {% if maj.busy %}majFollow("{{ maj.version }}");{% endif %}

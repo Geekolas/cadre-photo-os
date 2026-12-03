@@ -468,7 +468,8 @@ def systeme():
                            ips=[i for i in ips if ":" not in i], wifi=_current_wifi(),
                            nets=_wifi_list(), screen=cc.read_json(cc.SCREEN_FILE, {}) or {},
                            errors=errors, maj=_update_info(),
-                           auto_update=cc.load_settings().get("auto_update", True))
+                           auto_update=cc.load_settings().get("auto_update", True),
+                           update_time=cc.load_settings().get("update_time") or "03:30")
 
 
 # --------------------------------------------------------------------------
@@ -531,7 +532,16 @@ def api_maj_action():
         s["auto_update"] = bool(d.get("on"))
         cc.save_settings(s)
         return jsonify(ok=True, auto_update=s["auto_update"])
-    if action not in ("check", "install", "rollback"):
+    if action == "time":
+        t = str(d.get("time") or "")
+        if not (len(t) == 5 and t[2] == ":" and t[:2].isdigit() and t[3:].isdigit()
+                and int(t[:2]) < 24 and int(t[3:]) < 60):
+            return jsonify(error="heure invalide"), 400
+        s = cc.load_settings()
+        s["update_time"] = t
+        cc.save_settings(s)
+        return jsonify(ok=True, update_time=t)
+    if action not in ("check", "install", "reinstall", "rollback"):
         return jsonify(error="action inconnue"), 400
     if not ON_DEVICE:
         return jsonify(_update_info(), simulated=True)

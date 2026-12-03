@@ -44,7 +44,8 @@ DEFAULT_SETTINGS = {
     "event_mode": False,        # nouvelles photos en priorité
     "qr_mode": "off",           # off | standard (page de connexion) | invite (sans compte)
     "qr_corner": "tr",          # tr | tl | br | bl : coin de l'écran pour le QR code
-    "auto_update": True,        # installer chaque nuit la nouvelle version de l'appli
+    "auto_update": True,        # installer automatiquement la nouvelle version de l'appli
+    "update_time": "03:30",     # heure de la mise à jour automatique
 }
 
 

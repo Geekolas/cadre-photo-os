@@ -1,10 +1,10 @@
 [Unit]
-Description=Cadre photo : recherche de mise à jour chaque nuit
+Description=Cadre photo : mise à jour automatique à l'heure choisie dans la page Système
 
 [Timer]
-OnCalendar=*-*-* 03:30
-RandomizedDelaySec=1h
-Persistent=true
+# toutes les 15 minutes : cadre-update auto n'agit qu'une fois par jour, à l'heure réglée
+OnCalendar=*:0/15
+RandomizedDelaySec=60
 Unit=cadre-update@auto.service
 
 [Install]
