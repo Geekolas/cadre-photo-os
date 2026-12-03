@@ -430,57 +430,58 @@ def _hits(a, b):
 
 
 def draw_overlays(canvas, s, caption=None, boxes=None, now=None):
-    """Heure et date (deux éléments indépendants, chacun à sa place et dans son
-    style) ; date de la photo en bas à gauche, ou de chacune des photos
-    (caption = liste, boxes = leurs emplacements) quand elles sont deux.
+    """Heure, date du jour et date de prise de vue : trois éléments indépendants,
+    chacun à sa place et dans son style. La date de prise de vue se place dans
+    chaque photo (caption = liste, boxes = leurs emplacements quand elles sont
+    deux), l'heure et la date du jour dans l'écran. Au même endroit, ils
+    s'empilent ; sinon ils s'évitent.
     Note dans canvas.info["cadre_occupe"] la hauteur prise dans chaque coin,
     pour que le QR code se place à côté."""
     captions = caption if isinstance(caption, list) else [caption]
     W, H = canvas.size
+    screen = (0, 0, W, H)
     unit = max(14, H // 22)
     pad = unit // 2
-    used = {}
-    caps = []
-    if s.get("show_caption") and any(captions):
-        d = ImageDraw.Draw(canvas)
-        f = font(int(unit * 0.8))
-        for cap, box in zip(captions, boxes or [(0, 0, W, H)]):
+    groups = {}  # (emplacement, position) → éléments, du bord vers l'intérieur
+
+    def add(box, prefix, txt):
+        pos = s.get(prefix + "_pos")
+        pos = pos if pos in cc.TEXT_POSITIONS else cc.DEFAULT_SETTINGS[prefix + "_pos"]
+        groups.setdefault((tuple(box), pos), []).append(render_text(txt, s, prefix, unit))
+
+    if s.get("show_caption"):
+        for cap, box in zip(captions, boxes or [screen]):
             if cap:
-                d.text((box[0] + pad, box[3] - pad), cap, font=f, fill=(255, 255, 255), anchor="ld",
-                       stroke_width=max(1, unit // 14), stroke_fill=(0, 0, 0))
-                x0, y0, x1, y1 = d.textbbox((box[0] + pad, box[3] - pad), cap, font=f, anchor="ld")
-                caps.append((x0, y0 - unit // 6, x1, y1))
-                if box[0] == 0 and box[3] == H:
-                    used["bl"] = H - y0 + unit // 6
+                add(box, "photo", cap)
     now = now or datetime.datetime.now()
-    groups = {}
-    for prefix, show, txt in (("time", "show_time", cc.format_time(now, s.get("time_format"))),
-                              ("date", "show_date", cc.format_date(now, s.get("date_format")))):
-        if s.get(show):
-            pos = s.get(prefix + "_pos")
-            groups.setdefault(pos if pos in cc.TEXT_POSITIONS else "br", []).append(render_text(txt, s, prefix, unit))
+    if s.get("show_time"):
+        add(screen, "time", cc.format_time(now, s.get("time_format")))
+    if s.get("show_date"):
+        add(screen, "date", cc.format_date(now, s.get("date_format")))
     gap = max(1, unit // 20)
-    for pos, items in groups.items():
+    used, drawn = {}, []
+    # d'abord les dates des photos (dans leur photo), puis l'heure et la date du jour
+    for (box, pos), items in sorted(groups.items(), key=lambda g: g[0][0] == screen):
+        bx0, by0, bx1, by1 = box
         if pos[0] == "b":
-            items = items[::-1]  # en bas : l'heure au plus près du bord, la date au-dessus
+            items = items[::-1]  # en bas : le premier élément au plus près du bord
         gw = max(b[2] - b[0] for _, b in items)
         gh = sum(b[3] - b[1] for _, b in items) + gap * (len(items) - 1)
-        y = pad if pos[0] == "t" else H - pad - gh if pos[0] == "b" else (H - gh) // 2
-        if pos[0] == "b":
-            for c in sorted(caps, key=lambda c: -c[1]):  # au-dessus de la date des photos
-                gx0 = pad if pos[-1] == "l" else W - pad - gw if pos[-1] == "r" else (W - gw) // 2
-                if _hits((gx0, y, gx0 + gw, y + gh), c):
-                    y = c[1] - gh - gap
+        gx = bx0 + pad if pos[-1] == "l" else bx1 - pad - gw if pos[-1] == "r" else (bx0 + bx1 - gw) // 2
+        y = by0 + pad if pos[0] == "t" else by1 - pad - gh if pos[0] == "b" else (by0 + by1 - gh) // 2
+        for r in sorted(drawn, key=lambda r: -r[1] if pos[0] == "b" else r[1]):
+            if pos[0] in "tb" and _hits((gx, y, gx + gw, y + gh), r):
+                y = r[1] - gh - gap if pos[0] == "b" else r[3] + gap  # on s'écarte
         top = y
         for layer, b in items:
             bw = b[2] - b[0]
-            x = pad if pos[-1] == "l" else W - pad - bw if pos[-1] == "r" else (W - bw) // 2
+            x = bx0 + pad if pos[-1] == "l" else bx1 - pad - bw if pos[-1] == "r" else (bx0 + bx1 - bw) // 2
             canvas.paste(layer, (x - b[0], y - b[1]), layer)
             y += b[3] - b[1] + gap
-        if pos in ("tl", "tr"):
-            used[pos] = max(used.get(pos, 0), y - gap)
-        elif pos in ("bl", "br"):
-            used[pos] = max(used.get(pos, 0), H - top)
+        drawn.append((gx, top - gap, gx + gw, y))
+        if pos in ("tl", "tr", "bl", "br") and (bx0 == 0 if pos[1] == "l" else bx1 == W) \
+                and (by0 == 0 if pos[0] == "t" else by1 == H):
+            used[pos] = max(used.get(pos, 0), y - gap if pos[0] == "t" else H - top)
     canvas.info["cadre_occupe"] = used
     return canvas
 
@@ -942,14 +943,16 @@ def main():
                     if q:
                         try:
                             base = compose_pair([path, os.path.join(cc.PHOTOS_DIR, *q)], size, s)
-                            deco = ([cc.caption_from_name(p[1]), cc.caption_from_name(q[1])],
+                            deco = ([cc.caption_from_name(p[1], s.get("photo_format")),
+                                     cc.caption_from_name(q[1], s.get("photo_format"))],
                                     pair_boxes(size))
                         except Exception as e:  # la 2e photo est illisible : la 1re seule
                             log("paire impossible avec %s : %s" % (q[1], e))
                             pl.pairs.pop(p, None)
                             q = None
                     if not q:
-                        base, deco = compose_photo(path, size, s), (cc.caption_from_name(p[1]), None)
+                        base = compose_photo(path, size, s)
+                        deco = (cc.caption_from_name(p[1], s.get("photo_format")), None)
                     live = (base, deco) if needs_clock(s) else None  # heure/date tenues à jour
                     frame = decorate(base, s, *deco, keep=bool(live))
                     current, current2 = p, q

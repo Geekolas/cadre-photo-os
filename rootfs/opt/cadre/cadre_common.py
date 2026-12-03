@@ -1,4 +1,5 @@
 """Code partagé entre l'afficheur et l'interface web du cadre photo."""
+import datetime
 import json
 import os
 import re
@@ -57,7 +58,15 @@ DEFAULT_SETTINGS = {
     "date_color": "#ffffff",
     "date_effect": "contour",
     "date_format": "long",      # long | long_annee | court | chiffres
-    "show_caption": False,
+    "show_caption": False,      # date de prise de vue, sur chaque photo, mêmes réglages que l'heure
+    "photo_pos": "bl",
+    "photo_size": "s",
+    "photo_font": "classique",
+    "photo_weight": "regular",
+    "photo_italic": False,
+    "photo_color": "#ffffff",
+    "photo_effect": "contour",
+    "photo_format": "chiffres",  # chiffres | long | court | mois | annee
     "schedule_enabled": False,
     "schedule_on": "07:00",
     "schedule_off": "23:00",
@@ -122,6 +131,7 @@ TEXT_WEIGHTS = ("light", "regular", "bold")
 TEXT_EFFECTS = ("contour", "ombre", "fond", "aucun")
 TIME_FORMATS = ("hm", "h", "12")
 DATE_FORMATS = ("long", "long_annee", "court", "chiffres")
+PHOTO_FORMATS = ("chiffres", "long", "court", "mois", "annee")
 _JOURS = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
 _MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août",
          "septembre", "octobre", "novembre", "décembre"]
@@ -144,6 +154,19 @@ def format_date(now, fmt):
         return "%s %d %s" % (_JOURS[now.weekday()][:3] + ".", now.day, _MOIS_COURT[now.month - 1])
     d = "%s %d %s" % (_JOURS[now.weekday()], now.day, _MOIS[now.month - 1])
     return d + (" %d" % now.year) if fmt == "long_annee" else d
+
+
+def format_photo_date(d, fmt):
+    """Date de prise de vue (datetime.date) au format choisi pour l'écran."""
+    if fmt == "long":
+        return "%s %d %s %d" % (_JOURS[d.weekday()], d.day, _MOIS[d.month - 1], d.year)
+    if fmt == "court":
+        return "%d %s %d" % (d.day, _MOIS_COURT[d.month - 1], d.year)
+    if fmt == "mois":
+        return "%s %d" % (_MOIS[d.month - 1], d.year)
+    if fmt == "annee":
+        return str(d.year)
+    return "%02d/%02d/%d" % (d.day, d.month, d.year)
 
 
 def load_settings():
@@ -207,13 +230,19 @@ def list_hidden():
     return out
 
 
-def caption_from_name(fname):
-    """Légende lisible à partir du nom 'AAAAMMJJ-HHMMSS_nom.jpg' : la date, précédée
-    du texte quand le nom est 'AAAAMMJJ-HHMMSS_~texte.jpg' (photo reçue avec légende)."""
+def caption_from_name(fname, fmt="chiffres"):
+    """Légende lisible à partir du nom 'AAAAMMJJ-HHMMSS_nom.jpg' : la date (au format
+    fmt, voir PHOTO_FORMATS), précédée du texte quand le nom est
+    'AAAAMMJJ-HHMMSS_~texte.jpg' (photo reçue avec légende)."""
     base = os.path.splitext(fname)[0]
     m = re.match(r"^(\d{4})(\d{2})(\d{2})-\d{6}_(.*)$", base)
     if m:
         date = "%s/%s/%s" % (m.group(3), m.group(2), m.group(1))
+        if fmt != "chiffres":
+            try:
+                date = format_photo_date(datetime.date(*map(int, m.group(1, 2, 3))), fmt)
+            except ValueError:
+                pass
         if m.group(4).startswith("~"):
             text = re.sub(r"-\d{1,3}$", "", m.group(4)[1:]).strip()  # « -2 » : nom en double
             if text:

@@ -382,7 +382,6 @@ def reglages():
         s["pair_photos"] = bool(f.get("pair_photos"))
         s["albums"] = [a for a in f.getlist("albums") if a in cc.list_albums()]
         _text_settings(s, f)
-        s["show_caption"] = bool(f.get("show_caption"))
         s["event_mode"] = bool(f.get("event_mode"))
         s["schedule_enabled"] = bool(f.get("schedule_enabled"))
         mode = f.get("qr_mode") if f.get("qr_mode") in ("off", "standard", "invite") else "off"
@@ -407,10 +406,12 @@ def reglages():
 
 
 def _text_settings(s, f):
-    """Heure et date de l'écran : chacune ses réglages, valeurs inconnues ignorées."""
+    """Heure, date du jour et date de la photo : chacune ses réglages, valeurs
+    inconnues ignorées."""
     s.pop("show_clock", None)  # ancien réglage commun
-    for p, formats in (("time", cc.TIME_FORMATS), ("date", cc.DATE_FORMATS)):
-        s["show_" + p] = bool(f.get("show_" + p))
+    for p, show, formats in (("time", "show_time", cc.TIME_FORMATS), ("date", "show_date", cc.DATE_FORMATS),
+                             ("photo", "show_caption", cc.PHOTO_FORMATS)):
+        s[show] = bool(f.get(show))
         s[p + "_italic"] = bool(f.get(p + "_italic"))
         for k, ok in (("pos", cc.TEXT_POSITIONS), ("size", cc.TEXT_SIZES), ("font", cc.TEXT_FONTS),
                       ("weight", cc.TEXT_WEIGHTS), ("effect", cc.TEXT_EFFECTS), ("format", formats)):
@@ -444,6 +445,7 @@ def ui_police(name):
 
 # exemples de format dans la page Affichage
 app.jinja_env.globals.update(format_time=cc.format_time, format_date=cc.format_date,
+                             format_photo_date=cc.format_photo_date, date_exemple=datetime.date(2025, 7, 12),
                              maintenant=datetime.datetime.now)
 
 

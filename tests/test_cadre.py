@@ -593,6 +593,26 @@ def test_heure_date():
     assert (s["time_pos"], s["time_size"], s["time_font"], s["time_weight"], s["time_effect"], s["time_color"]) == \
         ("c", "xxl", "moderne", "light", "ombre", "#ffe9b0")
     assert (s["date_pos"], s["date_color"], s["date_font"]) == ("br", "#ffffff", "classique")
+    # date de la photo : mêmes réglages, dans chaque photo
+    assert cc.caption_from_name("20250712-101010_a.jpg") == "12/07/2025"
+    assert cc.caption_from_name("20250712-101010_a.jpg", "long") == "samedi 12 juillet 2025"
+    assert cc.caption_from_name("20250712-101010_a.jpg", "court") == "12 juil. 2025"
+    assert cc.caption_from_name("20250712-101010_~Mer.jpg", "mois") == "Mer · juillet 2025"
+    assert cc.caption_from_name("20250712-101010_a.jpg", "annee") == "2025"
+    s = dict(cc.DEFAULT_SETTINGS, show_caption=True, photo_pos="tr", photo_size="l", photo_effect="fond")
+    im = slideshow.draw_overlays(Image.new("RGB", (1920, 1080), red), s, ["2025", "2024"],
+                                 slideshow.pair_boxes((1920, 1080)), now=now)
+    q = [im.crop(b).getcolors(1) is None for b in ((0, 0, 480, 300), (480, 0, 960, 300), (960, 0, 1440, 300), (1440, 0, 1920, 300))]
+    assert q == [False, True, False, True], q  # en haut à droite de chaque photo
+    assert im.info["cadre_occupe"] == {"tr": im.info["cadre_occupe"]["tr"]}
+    a.post("/reglages", data=dict(base, show_caption="on", photo_pos="tc", photo_font="elegante", photo_format="long",
+                                  photo_size="xl", photo_italic="on", photo_color="#00ff00"))
+    s = cc.load_settings()
+    assert s["show_caption"] and not s["show_time"]
+    assert (s["photo_pos"], s["photo_font"], s["photo_format"], s["photo_size"], s["photo_italic"], s["photo_color"]) == \
+        ("tc", "elegante", "long", "xl", True, "#00ff00")
+    r = a.get("/reglages")
+    assert b'name="photo_format"' in r.data and "samedi 12 juillet 2025".encode() in r.data
     os.unlink(cc.SETTINGS_FILE)
     print("ok heure et date")
 

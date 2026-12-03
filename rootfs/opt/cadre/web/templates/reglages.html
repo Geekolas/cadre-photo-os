@@ -8,9 +8,9 @@
 {% macro switch(name, checked, titre, aide='') -%}
 <label class="switch"><span>{{ titre }}{% if aide %}<span class="aide">{{ aide }}</span>{% endif %}</span><input type="checkbox" name="{{ name }}" {{ 'checked' if checked }}></label>
 {%- endmacro %}
-{% macro texte(p, titre, formats) %}
-<div class="texte-bloc {{ 'actif' if s['show_' ~ p] }}" data-p="{{ p }}">
-  <label class="switch"><span>{{ titre }}</span><input type="checkbox" name="show_{{ p }}" {{ 'checked' if s['show_' ~ p] }}></label>
+{% macro texte(p, show, titre, formats, aide='') %}
+<div class="texte-bloc {{ 'actif' if s[show] }}" data-p="{{ p }}" data-show="{{ show }}">
+  <label class="switch"><span>{{ titre }}{% if aide %}<span class="aide">{{ aide }}</span>{% endif %}</span><input type="checkbox" name="{{ show }}" {{ 'checked' if s[show] }}></label>
   <div class="grille">
     <label>Format<select name="{{ p }}_format">{% for v, t in formats %}<option value="{{ v }}" {{ 'selected' if s[p ~ '_format'] == v }}>{{ t }}</option>{% endfor %}</select></label>
     <label>Position<select name="{{ p }}_pos">{% for v, t in [('tl', 'En haut à gauche'), ('tc', 'En haut au milieu'), ('tr', 'En haut à droite'), ('c', 'Au centre'), ('bl', 'En bas à gauche'), ('bc', 'En bas au milieu'), ('br', 'En bas à droite')] %}<option value="{{ v }}" {{ 'selected' if s[p ~ '_pos'] == v }}>{{ t }}</option>{% endfor %}</select></label>
@@ -42,7 +42,6 @@
       <div class="lab">Passage d'une photo à l'autre</div>
       <div style="margin-bottom:20px">{{ seg('transition', s.transition, [('fade', 'Fondu'), ('none', 'Direct')]) }}</div>
       {{ switch('event_mode', s.event_mode, "Mode événement", "Les photos qui viennent d'arriver passent en priorité, pratique pendant une fête.") }}
-      {{ switch('show_caption', s.show_caption, "Légende et date de chaque photo", "La date de prise de vue, et la légende envoyée avec la photo s'il y en a une.") }}
     </div>
   </section>
 
@@ -68,11 +67,12 @@
   </section>
 
   <section class="sect">
-    <div class="sect-head"><h2>Heure et date</h2><p>Affichées par-dessus les photos. Chacune a ses propres réglages. L'aperçu est approximatif.</p></div>
+    <div class="sect-head"><h2>Heure et dates</h2><p>Affichées par-dessus les photos : l'heure, la date du jour et la date de chaque photo. Chacune a ses propres réglages. L'aperçu est approximatif.</p></div>
     <div class="sect-body">
       <div class="ecran"><div id="apercu" class="apercu" aria-hidden="true"></div></div>
-      {{ texte('time', "Heure", [('hm', format_time(now, 'hm')), ('h', format_time(now, 'h')), ('12', format_time(now, '12') ~ ' (sur 12 heures)')]) }}
-      {{ texte('date', "Date du jour", [('long', format_date(now, 'long')), ('long_annee', format_date(now, 'long_annee')), ('court', format_date(now, 'court')), ('chiffres', format_date(now, 'chiffres'))]) }}
+      {{ texte('time', 'show_time', "Heure", [('hm', format_time(now, 'hm')), ('h', format_time(now, 'h')), ('12', format_time(now, '12') ~ ' (sur 12 heures)')]) }}
+      {{ texte('date', 'show_date', "Date du jour", [('long', format_date(now, 'long')), ('long_annee', format_date(now, 'long_annee')), ('court', format_date(now, 'court')), ('chiffres', format_date(now, 'chiffres'))]) }}
+      {{ texte('photo', 'show_caption', "Date de la photo", [('chiffres', format_photo_date(date_exemple, 'chiffres')), ('long', format_photo_date(date_exemple, 'long')), ('court', format_photo_date(date_exemple, 'court')), ('mois', format_photo_date(date_exemple, 'mois')), ('annee', format_photo_date(date_exemple, 'annee'))], "Date de prise de vue, dans chaque photo, avec la légende reçue s'il y en a une.") }}
     </div>
   </section>
 
@@ -136,6 +136,7 @@
 <script>
 (function () {
   const box = document.getElementById("apercu"), form = box.closest("form");
+  const shows = {time: "show_time", date: "show_date", photo: "show_caption"};
   const sizes = {xs: .5, s: .7, m: 1, l: 1.6, xl: 2.4, xxl: 3.6}, weights = {light: 300, regular: 400, bold: 700};
   fetch("/api/now").then(r => r.json()).then(c => {
     if (c.photo) box.style.backgroundImage = "url('/vignette/" + encodeURIComponent(c.album) + "/" + encodeURIComponent(c.photo) + "')";
@@ -145,12 +146,12 @@
     const portrait = +val("rotation") % 180;
     box.parentNode.classList.toggle("portrait", !!portrait);
     box.style.height = box.clientWidth * (portrait ? 16 / 9 : 9 / 16) + "px";
-    document.querySelectorAll(".texte-bloc").forEach(b => b.classList.toggle("actif", val("show_" + b.dataset.p)));
+    document.querySelectorAll(".texte-bloc").forEach(b => b.classList.toggle("actif", val(b.dataset.show)));
     const h = box.clientHeight, unit = Math.max(14 * h / 1080, h / 22), pad = unit / 2;
     box.innerHTML = "";
     const groups = {};
-    for (const p of ["time", "date"]) {
-      if (!val("show_" + p)) continue;
+    for (const p of ["photo", "time", "date"]) {  // du bord vers l'intérieur
+      if (!val(shows[p])) continue;
       const sel = form.elements[p + "_format"], e = document.createElement("div");
       e.textContent = sel.options[sel.selectedIndex].text.replace(" (sur 12 heures)", "");
       const fs = unit * (sizes[val(p + "_size")] || 1), fx = val(p + "_effect"), sw = Math.max(1, fs / 19);
