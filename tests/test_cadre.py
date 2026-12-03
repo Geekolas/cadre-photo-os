@@ -448,6 +448,86 @@ def test_invite():
     print("ok invité")
 
 
+def test_guest_albums():
+    import app as webapp
+    # suite de test_invite : le compte « admin » existe, l'album « Famille » aussi
+    a = webapp.app.test_client()
+    assert a.post("/connexion", data={"name": "admin", "p": "ancien1"}).status_code == 302
+    a.get("/")
+    with a.session_transaction() as sess:
+        tok = sess["csrf"]
+    HA = {"X-Csrf": tok}
+    base = {"csrf": tok, "interval": "15", "interval_unit": "1", "order": "random", "qr_mode": "invite"}
+    assert a.post("/api/albums", json={"action": "create", "name": "Privé"}, headers=HA).status_code == 200
+    r = a.post("/api/upload", data={"album": "Privé", "photos": (jpeg(80, 60, (1, 2, 3)), "secret.jpg")},
+               headers=HA, content_type="multipart/form-data")
+    secret = r.get_json()["ok"][0]
+    # par défaut (et pour les cadres déjà installés) : tous les albums sont ouverts
+    a.post("/reglages", data=base)
+    assert cc.load_settings()["guest_all"] is True
+    html = a.get("/reglages").get_data(as_text=True)
+    assert "Albums ouverts aux invités" in html and 'name="guest_albums" value="Privé"' in html
+    v = webapp.app.test_client()
+    v.get("/invite/" + cc.invite_token())
+    assert "Privé" in v.get("/").get_data(as_text=True)
+    assert v.get("/vignette/Privé/" + secret).status_code == 200
+    # l'administrateur n'ouvre que « Famille »
+    a.post("/reglages", data=dict(base, guest_all="0", guest_albums=["Famille", "Inconnu"]))
+    s = cc.load_settings()
+    assert s["guest_all"] is False and s["guest_albums"] == ["Famille"]
+    assert webapp.guest_albums() == ["Famille"]
+    v.get("/")
+    with v.session_transaction() as sess:
+        HV = {"X-Csrf": sess["csrf"]}
+    html = v.get("/").get_data(as_text=True)
+    assert "Famille" in html and "Privé" not in html
+    assert "Privé" not in v.get("/?album=Privé").get_data(as_text=True)
+    for url in ("/vignette/Privé/" + secret, "/photo/Privé/" + secret):
+        assert v.get(url).status_code == 404, url
+        assert a.get(url).status_code == 200, url  # les comptes voient tout
+    r = v.post("/api/upload", data={"album": "Privé", "photos": (jpeg(80, 60, (7, 7, 7)), "x.jpg")},
+               headers=HV, content_type="multipart/form-data")
+    assert r.status_code == 403
+    r = v.post("/api/upload", data={"album": "Nouveau", "photos": (jpeg(80, 60, (7, 7, 7)), "x.jpg")},
+               headers=HV, content_type="multipart/form-data")
+    assert r.status_code == 403 and not os.path.isdir(os.path.join(cc.PHOTOS_DIR, "Nouveau"))
+    r = v.post("/api/upload", data={"album": "Famille", "photos": (jpeg(80, 60, (7, 7, 7)), "y.jpg")},
+               headers=HV, content_type="multipart/form-data")
+    assert r.status_code == 200
+    mine = r.get_json()["ok"][0]
+    assert v.post("/api/photos", json={"action": "move", "album": "Famille", "names": [mine], "target": "Privé"},
+                  headers=HV).status_code == 403
+    assert v.post("/api/control", json={"cmd": "show", "album": "Privé", "photo": secret},
+                  headers=HV).status_code == 404
+    # « En ce moment » : la photo d'un album fermé n'est pas révélée à l'invité
+    cc.write_json(cc.CURRENT_FILE, {"album": "Privé", "photo": secret, "album2": "Famille",
+                                    "photo2": mine, "paused": False, "count": 3})
+    j = v.get("/api/now").get_json()
+    assert j["private"] and j["album"] == "Famille" and j["photo"] == mine and j["photo2"] is None
+    assert a.get("/api/now").get_json()["photo"] == secret
+    cc.write_json(cc.CURRENT_FILE, {"album": "Privé", "photo": secret, "paused": True, "count": 3})
+    j = v.get("/api/now").get_json()
+    assert j["private"] and not j["photo"] and j["paused"]
+    # photo masquée par l'invité puis album fermé : il ne la retrouve plus
+    assert v.post("/api/photos", json={"action": "hide", "album": "Famille", "names": [mine]},
+                  headers=HV).get_json()["done"] == 1
+    assert v.get("/vignette-masquee/Famille/" + mine).status_code == 200
+    a.post("/reglages", data=dict(base, guest_all="0", guest_albums=["Privé"]))
+    assert "Famille" not in v.get("/masquees").get_data(as_text=True)
+    assert v.get("/vignette-masquee/Famille/" + mine).status_code == 404
+    assert v.post("/api/masquees", json={"action": "show", "photos": [{"album": "Famille", "name": mine}]},
+                  headers=HV).get_json()["done"] == 0
+    # renommer un album ouvert garde l'accès ; aucun album coché = aucun album ouvert
+    assert a.post("/api/albums", json={"action": "rename", "name": "Privé", "new": "Amis"}, headers=HA).status_code == 200
+    assert cc.load_settings()["guest_albums"] == ["Amis"] and webapp.guest_albums() == ["Amis"]
+    a.post("/reglages", data=dict(base, guest_all="0"))
+    assert webapp.guest_albums() == []
+    html = v.get("/").get_data(as_text=True)
+    assert "Aucun album n'est ouvert aux invités" in html and 'id="drop"' not in html
+    a.post("/reglages", data=dict(base, qr_mode="off"))
+    print("ok albums invités")
+
+
 def test_heure_date():
     import datetime
     import app as webapp
@@ -745,6 +825,7 @@ if __name__ == "__main__":
         test_web()
         test_users()
         test_invite()
+        test_guest_albums()
         test_heure_date()
         test_update()
     finally:

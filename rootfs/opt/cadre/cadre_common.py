@@ -65,6 +65,8 @@ DEFAULT_SETTINGS = {
     "qr_mode": "off",           # off | standard (page de connexion) | invite (sans compte)
     "qr_corner": "tr",          # tr | tl | br | bl : coin de l'écran pour le QR code
     "qr_size": "m",             # s | m | l : taille du QR code dans le coin
+    "guest_all": True,          # invités (QR sans compte) : tous les albums…
+    "guest_albums": [],         # …sinon seulement ceux-ci (liste vide = aucun)
     "auto_update": True,        # installer automatiquement la nouvelle version de l'appli
     "update_time": "03:30",     # heure de la mise à jour automatique
 }
