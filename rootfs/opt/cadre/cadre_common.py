@@ -35,6 +35,7 @@ DEFAULT_SETTINGS = {
     "fit": "contain",           # contain (ajuster) | cover (remplir)
     "blur_background": True,    # fond flou pour combler les bandes
     "rotation": 0,              # 0 / 90 / 180 / 270
+    "pair_photos": False,       # 2 portraits côte à côte (écran en largeur) / 2 paysages (en hauteur)
     "albums": [],               # [] = tous les albums
     "show_clock": False,
     "show_caption": False,

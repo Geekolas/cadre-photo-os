@@ -109,6 +109,56 @@ def test_playlist():
     print("ok playlist")
 
 
+def test_pair():
+    # deux portraits côte à côte (écran en largeur), deux paysages l'un sur l'autre (en hauteur)
+    b = os.path.join(cc.PHOTOS_DIR, "B")
+    os.makedirs(b, exist_ok=True)
+    names = ["20260201-000000_p1.jpg", "20260202-000000_l1.jpg", "20260203-000000_p2.jpg",
+             "20260204-000000_r1.jpg", "20260205-000000_l2.jpg"]
+    open(os.path.join(b, names[0]), "wb").write(jpeg(300, 400, (200, 0, 0)).read())
+    open(os.path.join(b, names[1]), "wb").write(jpeg(400, 300, (0, 200, 0)).read())
+    open(os.path.join(b, names[2]), "wb").write(jpeg(300, 400, (0, 0, 200)).read())
+    open(os.path.join(b, names[3]), "wb").write(jpeg(400, 300, (0, 0, 200), orientation=6).read())  # pivotée
+    open(os.path.join(b, names[4]), "wb").write(jpeg(400, 300, (200, 200, 0)).read())
+    o = [slideshow.photo_orientation(("B", n)) for n in names]
+    assert o == ["portrait", "landscape", "portrait", "portrait", "landscape"], o
+    s = dict(cc.DEFAULT_SETTINGS, albums=["B"], order="date")
+    assert slideshow.pair_orientation(s, (1920, 1080)) is None  # option coupée par défaut
+    s["pair_photos"] = True
+    assert slideshow.pair_orientation(s, (1920, 1080)) == "portrait"
+    assert slideshow.pair_orientation(s, (1080, 1920)) == "landscape"
+    pl = slideshow.Playlist()
+    pl.scan(s)
+    p = pl.next(s)
+    assert p[1] == names[0] and pl.partner(p, "portrait")[1] == names[2]
+    assert pl.next(s)[1] == names[1], "le partenaire ne revient pas seul juste après"
+    assert pl.next(s)[1] == names[3]
+    assert pl.prev()[1] == names[1] and pl.prev()[1] == names[0]
+    assert pl.partner(("B", names[0]), "portrait")[1] == names[2], "même paire en revenant en arrière"
+    paths = [os.path.join(b, names[0]), os.path.join(b, names[2])]
+    im = slideshow.compose_pair(paths, (1920, 1080), dict(s, blur_background=False))
+    assert im.size == (1920, 1080)
+    assert im.getpixel((480, 900))[0] > 150 and im.getpixel((1440, 900))[2] > 150  # rouge | bleu
+    assert im.getpixel((960, 540)) == (0, 0, 0)  # filet de séparation
+    paths = [os.path.join(b, names[1]), os.path.join(b, names[4])]
+    im = slideshow.compose_pair(paths, (1080, 1920), dict(s, blur_background=False))
+    assert im.getpixel((540, 800))[1] > 150 and im.getpixel((540, 1500))[0] > 150  # vert / jaune
+    s.update(show_caption=True, show_clock=True)
+    slideshow.draw_overlays(im, s, ["1", "2"], slideshow.pair_boxes((1080, 1920)))
+    # dans le diaporama réel
+    cc.save_settings(s)
+    out = os.path.join(TMP, "frames-pair")
+    r = subprocess.run([sys.executable, os.path.join(ROOT, "rootfs/opt/cadre/slideshow.py"),
+                        "--test-output", out, "--max-frames", "3"], env=dict(os.environ), timeout=60)
+    assert r.returncode == 0
+    cur = cc.read_json(cc.CURRENT_FILE)
+    assert "photo2" in cur
+    seen = [cur["photo"], cur["photo2"]]
+    os.unlink(cc.SETTINGS_FILE)
+    shutil.rmtree(b)
+    print("ok deux photos", seen)
+
+
 def test_slideshow_run():
     out = os.path.join(TMP, "frames")
     r = subprocess.run([sys.executable, os.path.join(ROOT, "rootfs/opt/cadre/slideshow.py"),
@@ -606,6 +656,7 @@ if __name__ == "__main__":
         test_compose()
         test_ap_banner()
         test_playlist()
+        test_pair()
         test_slideshow_run()
         test_web()
         test_users()

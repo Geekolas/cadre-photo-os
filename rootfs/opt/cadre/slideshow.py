@@ -293,8 +293,64 @@ def compose_photo(path, size, s):
     return canvas
 
 
-def draw_overlays(canvas, s, caption=None):
-    if not (s.get("show_clock") or (s.get("show_caption") and caption)):
+_orient_cache = {}
+
+
+def photo_orientation(p):
+    """"portrait", "landscape" ou "square" pour la photo p = (album, nom), d'après
+    l'en-tête du fichier seulement (pas de décodage : rapide sur Pi Zero)."""
+    if p in _orient_cache:
+        return _orient_cache[p]
+    try:
+        with Image.open(os.path.join(cc.PHOTOS_DIR, p[0], p[1])) as im:
+            w, h = im.size
+            try:
+                if im.getexif().get(0x0112) in (5, 6, 7, 8):  # photo pivotée d'un quart de tour
+                    w, h = h, w
+            except Exception:
+                pass
+        o = "portrait" if h > w else "landscape" if w > h else "square"
+    except Exception:
+        o = None  # illisible : jamais appariée, l'affichage normal signalera l'erreur
+    if len(_orient_cache) > 20000:
+        _orient_cache.clear()
+    _orient_cache[p] = o
+    return o
+
+
+def pair_orientation(s, size):
+    """Orientation des photos à afficher par deux, ou None (option coupée).
+    Écran en largeur (0° / 180°) : deux portraits côte à côte ;
+    écran en hauteur (90° / 270°) : deux paysages l'un au-dessus de l'autre."""
+    if not s.get("pair_photos"):
+        return None
+    return "portrait" if size[0] > size[1] else "landscape" if size[1] > size[0] else None
+
+
+def pair_boxes(size):
+    """Les deux emplacements (x0, y0, x1, y1) d'un écran partagé en deux."""
+    W, H = size
+    gap = max(2, min(W, H) // 120)
+    if W >= H:
+        w = (W - gap) // 2
+        return [(0, 0, w, H), (W - w, 0, W, H)]
+    h = (H - gap) // 2
+    return [(0, 0, W, h), (0, H - h, W, H)]
+
+
+def compose_pair(paths, size, s):
+    """Deux photos dans un même écran, séparées par un mince filet noir."""
+    canvas = Image.new("RGB", size, (0, 0, 0))
+    for path, (x0, y0, x1, y1) in zip(paths, pair_boxes(size)):
+        canvas.paste(compose_photo(path, (x1 - x0, y1 - y0), s), (x0, y0))
+    return canvas
+
+
+def draw_overlays(canvas, s, caption=None, boxes=None):
+    """Heure en bas à droite ; date de la photo en bas à gauche, ou de chacune des
+    photos (caption = liste, boxes = leurs emplacements) quand elles sont deux."""
+    captions = caption if isinstance(caption, list) else [caption]
+    if not (s.get("show_clock") or (s.get("show_caption") and any(captions))):
         return canvas
     d = ImageDraw.Draw(canvas)
     W, H = canvas.size
@@ -312,9 +368,12 @@ def draw_overlays(canvas, s, caption=None):
         dt = "%s %d %s" % (jours[now.weekday()], now.day, mois[now.month - 1])
         d.text((W - pad, H - pad - int(unit * 1.9)), dt, font=font(int(unit * 0.7)),
                fill=(255, 255, 255), anchor="rd", stroke_width=1, stroke_fill=(0, 0, 0))
-    if s.get("show_caption") and caption:
-        d.text((pad, H - pad), caption, font=font(int(unit * 0.8)), fill=(255, 255, 255),
-               anchor="ld", stroke_width=max(1, unit // 14), stroke_fill=(0, 0, 0))
+    if s.get("show_caption"):
+        for cap, box in zip(captions, boxes or [(0, 0, W, H)]):
+            if cap:
+                d.text((box[0] + pad, box[3] - pad), cap, font=font(int(unit * 0.8)),
+                       fill=(255, 255, 255), anchor="ld", stroke_width=max(1, unit // 14),
+                       stroke_fill=(0, 0, 0))
     return canvas
 
 
@@ -506,6 +565,7 @@ class Playlist:
         self.history = []
         self.pos = -1  # position dans l'historique (pour "précédente")
         self.sig = None
+        self.pairs = {}  # photo de l'historique → photo affichée à côté d'elle
 
     def scan(self, s):
         albums = cc.list_albums()
@@ -524,6 +584,7 @@ class Playlist:
         self.deck = [p for p in self.deck if p in current]
         self.history = [p for p in self.history if p in current]
         self.pos = min(self.pos, len(self.history) - 1)
+        self.pairs = {k: v for k, v in self.pairs.items() if k in self.history and v in current}
         if new and self.deck is not None:
             if s.get("event_mode") and self.history:
                 self.deck = sorted(new, key=self._key(s)) + self.deck
@@ -571,6 +632,31 @@ class Playlist:
             allp = sorted(self.known, key=self._key(s))
             self.deck = allp[allp.index(p) + 1:]  # ordre chronologique / par nom : on continue après elle
         return p
+
+    def partner(self, p, want, orient=None, window=40):
+        """Photo à afficher à côté de p (même orientation `want`), ou None.
+        On la prend parmi les prochaines photos prévues (elle ne reviendra donc pas
+        seule juste après) ; en revenant en arrière on retrouve la même paire."""
+        orient = orient or photo_orientation
+        q = self.pairs.get(p)
+        if q in self.known and q != p:
+            return q
+        q = None
+        for c in self.deck[:window]:
+            if c != p and orient(c) == want:
+                q = c
+                self.deck.remove(c)
+                break
+        if q is None:  # fin de cycle : une photo déjà vue, prise au hasard
+            recent = set(self.history[-3:])
+            pool = [c for c in self.known if c != p and c not in recent]
+            for c in random.sample(pool, min(window, len(pool))):
+                if orient(c) == want:
+                    q = c
+                    break
+        if q is not None:
+            self.pairs[p] = q
+        return q
 
     def prev(self):
         if self.pos > 0:
@@ -659,7 +745,7 @@ def main():
     n = 0
     settings_mtime = None
     s = cc.load_settings()
-    current = None
+    current = current2 = None  # photo(s) affichée(s)
     show_next = "next"
     requested = None  # photo demandée depuis l'interface web
 
@@ -693,9 +779,10 @@ def main():
 
         rot = int(s.get("rotation", 0) or 0)
         size = logical_size(phys, rot)
+        want = pair_orientation(s, size)  # photos affichées par deux (option)
         frame = None
         if n == 0 and not requested:
-            current = None
+            current = current2 = None
             frame = compose_welcome(size, s, 0)
         else:
             for _ in range(min(max(n, 1), 20)):  # on saute les photos illisibles
@@ -707,8 +794,19 @@ def main():
                     break
                 path = os.path.join(cc.PHOTOS_DIR, p[0], p[1])
                 try:
-                    frame = compose_photo(path, size, s)
-                    frame = draw_overlays(frame, s, cc.caption_from_name(p[1]))
+                    q = pl.partner(p, want) if want and photo_orientation(p) == want else None
+                    if q:
+                        try:
+                            frame = compose_pair([path, os.path.join(cc.PHOTOS_DIR, *q)], size, s)
+                            frame = draw_overlays(frame, s, [cc.caption_from_name(p[1]),
+                                                             cc.caption_from_name(q[1])],
+                                                  pair_boxes(size))
+                        except Exception as e:  # la 2e photo est illisible : la 1re seule
+                            log("paire impossible avec %s : %s" % (q[1], e))
+                            pl.pairs.pop(p, None)
+                            q = None
+                    if not q:
+                        frame = draw_overlays(compose_photo(path, size, s), s, cc.caption_from_name(p[1]))
                     ssid = ap_ssid()
                     if ssid:  # Wi-Fi perdu : on garde les photos mais on indique comment reconnecter
                         frame = draw_ap_banner(frame, ssid)
@@ -716,7 +814,7 @@ def main():
                         url = corner_qr_url(s)
                         if url:
                             frame = draw_corner_qr(frame, s, url)
-                    current = p
+                    current, current2 = p, q
                     break
                 except Exception as e:
                     log("photo ignorée %s : %s" % (path, e))
@@ -740,6 +838,8 @@ def main():
             cc.write_json(cc.CURRENT_FILE, {
                 "album": current[0] if current else None,
                 "photo": current[1] if current else None,
+                "album2": current2[0] if current2 else None,
+                "photo2": current2[1] if current2 else None,
                 "paused": paused, "since": time.time(), "count": n,
                 "interval": s.get("interval"),
             })
@@ -777,12 +877,15 @@ def main():
                     t_end = time.time() + interval
                 if current:
                     cc.write_json(cc.CURRENT_FILE, {
-                        "album": current[0], "photo": current[1], "paused": paused,
+                        "album": current[0], "photo": current[1],
+                        "album2": current2[0] if current2 else None,
+                        "photo2": current2[1] if current2 else None, "paused": paused,
                         "since": time.time(), "count": n, "interval": s.get("interval")})
             if cmd == "reload":
                 last_scan = 0
-                if current and not os.path.exists(os.path.join(cc.PHOTOS_DIR, *current)):
-                    break  # la photo affichée a été supprimée / masquée
+                if any(c and not os.path.exists(os.path.join(cc.PHOTOS_DIR, *c))
+                       for c in (current, current2)):
+                    break  # une photo affichée a été supprimée / masquée
                 if n == 0:
                     break
             if os.path.exists(cc.SETTINGS_FILE) and os.path.getmtime(cc.SETTINGS_FILE) != settings_mtime:
