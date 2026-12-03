@@ -14,7 +14,7 @@ h1 { font-size: 1.4rem; margin: 0 0 12px; } h2 { font-size: 1.1rem; margin: 0 0 
 .muted { color: var(--muted); } .err { color: var(--danger); } .flash { background: color-mix(in srgb, var(--accent) 15%, transparent); padding: 10px 12px; border-radius: 10px; }
 label { display: block; margin: 10px 0; } label.check { display: flex; gap: 8px; align-items: center; }
 input, select, button { font: inherit; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
-label > input:not([type=checkbox]), label > select { display: block; width: 100%; margin-top: 4px; }
+label > input:not([type=checkbox]):not([type=radio]), label > select { display: block; width: 100%; margin-top: 4px; }
 button { cursor: pointer; background: var(--card); } button.primary { background: var(--accent); color: #fff; border: 0; margin-top: 8px; } button.danger { color: var(--danger); }
 fieldset { border: 1px solid var(--line); border-radius: 10px; margin: 12px 0; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; } .small { font-size: .9rem; margin-top: 8px; }
@@ -46,3 +46,4 @@ figure.sel .pick { display: none; }
 .vstage img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .vnav { position: absolute; top: 50%; transform: translateY(-50%); font-size: 2rem; line-height: 1; width: 48px; height: 64px; padding: 0; background: #0006 !important; border: 0 !important; z-index: 1; }
 #v-prev { left: 8px; } #v-next { right: 8px; }
+.guest-albums .sub { padding-left: 1.6em; }

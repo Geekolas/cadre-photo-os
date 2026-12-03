@@ -57,7 +57,16 @@
     <label>Taille
       <select name="qr_size">{% for v, t in [('s', 'Petit'), ('m', 'Moyen'), ('l', 'Grand')] %}<option value="{{ v }}" {{ 'selected' if (s.qr_size or 'm') == v }}>{{ t }}</option>{% endfor %}</select>
     </label>
-    <p class="muted small">Un invité peut ajouter des photos et supprimer les siennes, sans voir l'affichage, le système ni les comptes. Choisir « Aucun » ou « Standard » coupe aussitôt l'accès des invités ; le réactiver crée un nouveau QR code.</p>
+    <fieldset class="guest-albums">
+      <legend>Albums ouverts aux invités</legend>
+      <label class="check"><input type="radio" name="guest_all" value="1" {{ 'checked' if s.guest_all }}> Tous les albums</label>
+      <label class="check"><input type="radio" name="guest_all" value="0" {{ 'checked' if not s.guest_all }}> Seulement ceux cochés :</label>
+      <div class="sub">
+      {% for a in albums %}<label class="check"><input type="checkbox" name="guest_albums" value="{{ a }}" {{ 'checked' if a in s.guest_albums }}> {{ a }}</label>{% endfor %}
+      </div>
+      <p class="muted small">Les invités ne voient que ces albums et n'ajoutent des photos que dedans. Les photos des autres albums restent invisibles pour eux, même quand elles passent sur le cadre.</p>
+    </fieldset>
+    <p class="muted small">Un invité peut regarder les albums qui lui sont ouverts, y ajouter des photos et supprimer les siennes, sans voir l'affichage, le système ni les comptes. Choisir « Aucun » ou « Standard » coupe aussitôt l'accès des invités ; le réactiver crée un nouveau QR code.</p>
     {% if qr_link %}
     <div class="row qr">
       <img src="/qr.png?{{ qr_link|length }}{{ range(1000)|random }}" alt="QR code" width="120" height="120">
@@ -71,6 +80,10 @@
 {% endblock %}
 {% block scripts %}
 <script>
+// cocher un album bascule sur « Seulement ceux cochés »
+document.querySelectorAll("input[name=guest_albums]").forEach(c => c.onchange = () => {
+  if (c.checked) document.querySelector("input[name=guest_all][value='0']").checked = true;
+});
 async function renew() {
   if (!confirm("Créer un nouveau QR code invité ? Les invités déjà connectés seront déconnectés.")) return;
   await api("/api/invite", {}); location.reload();
