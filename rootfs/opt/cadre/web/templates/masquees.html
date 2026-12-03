@@ -1,26 +1,17 @@
 {% extends "base.html" %}
 {% block title %}Photos masquées{% endblock %}
 {% block body %}
-<section class="card">
+<div class="page-head">
+  <div><h1>Photos masquées</h1>
+    <p>Ces photos ne passent plus sur le cadre, mais elles sont conservées. Sélectionnez-les pour les remettre dans leur album.</p></div>
   <div class="row">
-    <h1 style="flex:1">Photos masquées</h1>
-    <a href="/">← Retour aux photos</a>
+    <a class="btn" href="/"><svg class="i"><use href="#i-prec"/></svg>Retour aux photos</a>
+    {% if hidden %}<button onclick="selAll()">Tout sélectionner</button>{% endif %}
   </div>
-  <p class="muted">Ces photos ne passent plus sur le cadre, mais elles sont conservées. Sélectionnez-les pour les remettre dans leur album.</p>
-  {% if hidden %}
-  <div class="row small">
-    <button onclick="selAll()">Tout sélectionner</button>
-    <span id="selbar" hidden>
-      <span id="selcount"></span>
-      <button class="primary" style="margin-top:0" onclick="act('show')">Réafficher</button>
-      <button class="danger" onclick="act('delete')">Supprimer définitivement</button>
-    </span>
-  </div>
-  {% endif %}
-</section>
+</div>
 {% for a, names in hidden.items() %}
-<section class="card">
-  <h2>{{ a }} <small class="muted">{{ names|length }}</small></h2>
+<section style="margin-bottom:28px">
+  <h2 style="margin-bottom:10px">{{ a }} <small class="muted">{{ names|length }}</small></h2>
   <div class="grid">
     {% for n in names %}
     <figure class="mine" data-album="{{ a }}" data-name="{{ n }}" onclick="toggleSel(this)">
@@ -31,13 +22,20 @@
   </div>
 </section>
 {% else %}
-<section class="card"><p class="muted">Aucune photo masquée.</p></section>
+<p class="vide-grille">Aucune photo masquée.</p>
 {% endfor %}
+{% if hidden %}
+<div class="selbar" id="selbar" hidden>
+  <b id="selcount"></b>
+  <button onclick="act('show')">Réafficher</button>
+  <button class="danger" onclick="act('delete')">Supprimer définitivement</button>
+</div>
+{% endif %}
 {% endblock %}
 {% block scripts %}
 <script>
 function selected() { return [...document.querySelectorAll("figure.sel")].map(f => ({album: f.dataset.album, name: f.dataset.name})); }
-function updSel() { const n = selected().length; document.getElementById("selbar").hidden = !n; document.getElementById("selcount").textContent = n + " sélectionnée(s)"; }
+function updSel() { const n = selected().length; document.getElementById("selbar").hidden = !n; document.getElementById("selcount").textContent = n + " photo" + (n > 1 ? "s sélectionnées" : " sélectionnée"); }
 function toggleSel(f) { f.classList.toggle("sel"); updSel(); }
 function selAll() { const figs = document.querySelectorAll("figure.mine"); const all = [...figs].every(f => f.classList.contains("sel")); figs.forEach(f => f.classList.toggle("sel", !all)); updSel(); }
 async function act(action) {

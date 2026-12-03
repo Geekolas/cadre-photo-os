@@ -1,6 +1,6 @@
 {# Carte « Recevoir des photos » de la page Système (Telegram et e-mail, voir recevoir.py) #}
 <style>
-#recevoir h3 { font-size: 1rem; margin: 20px 0 6px; }
+#recevoir h3.canal { font-size: 15px; margin: 28px 0 8px; padding-top: 20px; border-top: 1px solid var(--filet); }
 #recevoir ol { padding-left: 20px; margin: 6px 0; }
 #recevoir .rec-row { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
 #recevoir .rec-row > div:first-child { flex: 1 1 140px; min-width: 0; overflow-wrap: anywhere; }
@@ -28,16 +28,17 @@
 </div></details>
 {% endif %}
 {%- endmacro %}
-<section class="card" id="recevoir">
-  <h2>Recevoir des photos par Telegram et e-mail</h2>
-  <p class="muted">La famille envoie des photos depuis son téléphone, même loin de chez vous, et elles arrivent directement sur le cadre. Seules les personnes que vous acceptez peuvent en envoyer. Rien à ouvrir sur votre box.</p>
-  <span class="row small">Ranger les photos reçues dans
-    <select id="rec-album" style="width:auto">{% for a in albums %}<option {{ 'selected' if a == rec.album }}>{{ a }}</option>{% endfor %}</select></span>
-  <label class="check small"><input type="checkbox" id="rec-show" {{ 'checked' if rec.show_now }}> Afficher tout de suite sur le cadre chaque photo qui arrive</label>
+<section class="sect" id="recevoir">
+  <div class="sect-head"><h2>Recevoir des photos à distance</h2>
+    <p>La famille envoie des photos par Telegram ou par e-mail, même loin de chez vous, et elles arrivent sur le cadre. Seules les personnes que vous acceptez peuvent en envoyer. Rien à régler sur votre box.</p></div>
+  <div class="sect-body">
+  <div class="row" style="margin-bottom:12px">Ranger les photos reçues dans
+    <select id="rec-album" style="width:auto">{% for a in albums %}<option {{ 'selected' if a == rec.album }}>{{ a }}</option>{% endfor %}</select></div>
+  <label class="switch"><span>Afficher tout de suite chaque photo qui arrive</span><input type="checkbox" id="rec-show" {{ 'checked' if rec.show_now }}></label>
   <button onclick="recOptions()">Enregistrer</button>
-  <p class="muted small">Le texte d'une photo Telegram, ou l'objet d'un e-mail, devient la légende de la photo (visible si « Afficher la légende » est coché dans Affichage).</p>
+  <p class="aide" style="margin-top:8px">Le texte d'une photo Telegram, ou l'objet d'un e-mail, devient sa légende (visible si « Légende et date de chaque photo » est activé dans Affichage).</p>
 
-  <h3>📨 Telegram</h3>
+  <h3 class="canal">Telegram</h3>
   {% set tg = rec.telegram %}
   {% if tg.on %}
   <p>Bot du cadre : <b>@{{ tg.bot }}</b> · lien à envoyer à la famille : <a href="https://t.me/{{ tg.bot }}" target="_blank" rel="noopener">t.me/{{ tg.bot }}</a></p>
@@ -74,7 +75,7 @@
     <button class="primary" style="margin:0" onclick="recTelegram(document.getElementById('tg-token').value)">Activer</button></span>
   {% endif %}
 
-  <h3>✉️ E-mail</h3>
+  <h3 class="canal">E-mail</h3>
   {% set ml = rec.mail %}
   {% if ml.on %}
   <p>Adresse du cadre : <b>{{ ml.address }}</b> <span class="muted small">(relevée toutes les 3 minutes)</span></p>
@@ -123,17 +124,18 @@
     <label>Serveur IMAP <span class="muted small">(facultatif{% if ml.auto_server %}, sinon {{ ml.auto_server }}{% endif %})</span><input id="ml-server" value="{{ ml.server }}" placeholder="trouvé tout seul pour Gmail, Outlook, Orange, Free…"></label>
     <button class="primary" onclick="recMail(false)">Enregistrer et tester</button>
   </details>
+  </div>
 </section>
 <script>
 function recAccount(id) { const s = document.querySelector('select[data-account="' + CSS.escape(id) + '"]'); return s ? s.value : ""; }
 async function recOptions() {
   await api("/api/recevoir", {action: "options", album: document.getElementById("rec-album").value, show_now: document.getElementById("rec-show").checked});
-  alert("Enregistré.");
+  toast("Réglages de réception enregistrés.");
 }
 async function recTelegram(token) {
   if (!token && !confirm("Désactiver la réception par Telegram ? La liste des personnes autorisées est conservée.")) return;
   const j = await api("/api/recevoir", {action: "telegram", token});
-  if (j.bot) alert("Bot @" + j.bot + " activé. Envoyez le lien t.me/" + j.bot + " à la famille.");
+  if (j.bot) toastApres("Bot @" + j.bot + " activé. Envoyez le lien t.me/" + j.bot + " à la famille.");
   location.reload();
 }
 async function recMail(off) {
@@ -146,13 +148,13 @@ async function recMail(off) {
   try {
     await api("/api/recevoir", {action: "mail", address: document.getElementById("ml-addr").value,
       password: document.getElementById("ml-pass").value, server: document.getElementById("ml-server").value});
-    alert("Connexion réussie : le cadre relève maintenant cette boîte.");
+    toastApres("Connexion réussie : le cadre relève maintenant cette boîte.");
     location.reload();
   } finally { b.disabled = false; b.textContent = "Enregistrer et tester"; }
 }
 async function recAllow(canal, id, name) {
   const j = await api("/api/recevoir", {action: "allow", canal, id, name: name || "", account: recAccount(id)});
-  if (j.photos) alert(j.photos + (j.photos > 1 ? " photos arrivent" : " photo arrive") + " sur le cadre.");
+  if (j.photos) toastApres(j.photos + (j.photos > 1 ? " photos arrivent" : " photo arrive") + " sur le cadre.");
   location.reload();
 }
 async function recAddMail() {

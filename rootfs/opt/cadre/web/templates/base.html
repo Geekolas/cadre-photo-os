@@ -2,35 +2,65 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1c2126" media="(prefers-color-scheme: dark)">
 <title>{% block title %}Cadre photo{% endblock %} · {{ hostname }}</title>
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
-<body>
-<header>
-  <a class="brand" href="/">🖼️ {{ hostname }}</a>
-  {% if me %}
-  <nav>
-    <a href="/" class="{{ 'on' if request.path == '/' }}">Photos</a>
-    {% if me.admin %}
-    <a href="/reglages" class="{{ 'on' if request.path == '/reglages' }}">Affichage</a>
-    <a href="/systeme" class="{{ 'on' if request.path == '/systeme' }}">Système</a>
+<body class="{{ 'nav' if me }}">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-photos" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></symbol>
+  <symbol id="i-ecran" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="1.5"/><path d="M8 21h8M12 17v4"/></symbol>
+  <symbol id="i-reglages" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></symbol>
+  <symbol id="i-compte" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></symbol>
+  <symbol id="i-prec" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></symbol>
+  <symbol id="i-suiv" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 5v14M15 5v14"/></symbol>
+  <symbol id="i-lecture" viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z" fill="currentColor"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-envoi" viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M4 16v3a1 1 0 001 1h14a1 1 0 001-1v-3"/></symbol>
+  <symbol id="i-cache" viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 6.1A9.8 9.8 0 0112 6c5 0 9 6 9 6a16 16 0 01-2.6 3.2M6.6 6.6C4.3 8.2 3 12 3 12s4 6 9 6c1.6 0 3-.5 4.3-1.2"/><path d="M9.9 9.9a3 3 0 004.2 4.2"/></symbol>
+  <symbol id="i-plus-h" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/><circle cx="19" cy="12" r="1.3" fill="currentColor"/></symbol>
+  <symbol id="i-ok" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></symbol>
+  <symbol id="i-fermer" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-oeil" viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+</svg>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="/" title="Cadre {{ hostname }}"><span class="mini" aria-hidden="true"></span><span>{{ hostname }}</span></a>
+    {% if me %}
+    <nav class="tabs" aria-label="Sections">
+      <a href="/" class="{{ 'on' if request.path in ('/', '/masquees') }}"><svg class="i"><use href="#i-photos"/></svg>Photos</a>
+      {% if me.admin %}
+      <a href="/reglages" class="{{ 'on' if request.path == '/reglages' }}"><svg class="i"><use href="#i-ecran"/></svg>Affichage</a>
+      <a href="/systeme" class="{{ 'on' if request.path == '/systeme' }}"><svg class="i"><use href="#i-reglages"/></svg>Système</a>
+      {% endif %}
+      {% if me.guest %}<a class="who" aria-disabled="true"><svg class="i"><use href="#i-compte"/></svg>{{ me.name }}</a>{% else %}
+      <a href="/comptes" class="{{ 'on' if request.path == '/comptes' }}" title="Connecté : {{ me.name }}"><svg class="i"><use href="#i-compte"/></svg>{{ 'Comptes' if me.admin else me.name }}</a>{% endif %}
+    </nav>
     {% endif %}
-    {% if me.guest %}<a>{{ me.name }}</a>{% else %}
-    <a href="/comptes" class="{{ 'on' if request.path == '/comptes' }}" title="Connecté : {{ me.name }}">{{ 'Comptes' if me.admin else me.name }}</a>{% endif %}
-  </nav>
-  {% endif %}
+  </div>
 </header>
 <main>
 {% with msgs = get_flashed_messages() %}{% for m in msgs %}<p class="flash">{{ m }}</p>{% endfor %}{% endwith %}
 {% block body %}{% endblock %}
 </main>
+<div class="toasts" id="toasts" role="status" aria-live="polite"></div>
 <script>
 const CSRF = "{{ csrf }}";
+// Message court en bas de l'écran, à la place des fenêtres « OK » du navigateur
+function toast(msg, err) {
+  const t = document.createElement("div"); t.className = "toast" + (err ? " err" : ""); t.textContent = msg;
+  document.getElementById("toasts").append(t); setTimeout(() => t.remove(), err ? 7000 : 4000);
+}
+// message à montrer après le rechargement de la page
+function toastApres(msg) { try { sessionStorage.setItem("toast", msg); } catch (e) {} }
+try { const m = sessionStorage.getItem("toast"); if (m) { sessionStorage.removeItem("toast"); toast(m); } } catch (e) {}
 async function api(url, data) {
   const r = await fetch(url, {method: "POST", headers: {"Content-Type": "application/json", "X-Csrf": CSRF}, body: JSON.stringify(data || {})});
   let j = {}; try { j = await r.json(); } catch (e) {}
-  if (!r.ok) { alert(j.error || ("Erreur " + r.status)); throw new Error(j.error); }
+  if (!r.ok) { toast(j.error || ("Erreur " + r.status), true); throw new Error(j.error); }
   return j;
 }
 // Bouton œil : afficher ou masquer chaque champ mot de passe pendant la saisie.
@@ -39,7 +69,8 @@ document.querySelectorAll('input[type=password]').forEach(i => {
   if (i.style.flex) { w.style.flex = i.style.flex; i.style.flex = ""; }
   i.replaceWith(w); w.append(i);
   const b = document.createElement("button"); b.type = "button"; b.className = "eye";
-  const maj = () => { const vu = i.type === "text"; b.textContent = vu ? "🙈" : "👁️";
+  const maj = () => { const vu = i.type === "text";
+    b.innerHTML = '<svg class="i"><use href="#i-' + (vu ? "cache" : "oeil") + '"/></svg>';
     b.title = vu ? "Masquer le mot de passe" : "Afficher le mot de passe"; b.setAttribute("aria-label", b.title); b.setAttribute("aria-pressed", vu); };
   b.onclick = () => { i.type = i.type === "password" ? "text" : "password"; maj(); i.focus(); };
   if (i.form) i.form.addEventListener("submit", () => { i.type = "password"; maj(); });
