@@ -2,83 +2,85 @@
 {% block title %}Affichage{% endblock %}
 {% block body %}
 {% set now = maintenant() %}
-{% macro texte(p, titre, formats) %}
-<fieldset class="texte" data-p="{{ p }}">
-  <legend><label class="check" style="margin:0"><input type="checkbox" name="show_{{ p }}" {{ 'checked' if s['show_' ~ p] }}> {{ titre }}</label></legend>
+{% macro choix(name, options, current) %}<select name="{{ name }}">{% for v, t in options %}<option value="{{ v }}" {{ 'selected' if current == v }}>{{ t }}</option>{% endfor %}</select>{% endmacro %}
+{% macro texte(p, show, titre, formats, aide) %}
+<div class="onglet-panneau" id="panneau-{{ p }}" role="tabpanel" data-p="{{ p }}" data-show="{{ show }}" {{ 'hidden' if p != 'time' }}>
+  <label class="check interrupteur"><input type="checkbox" name="{{ show }}" {{ 'checked' if s[show] }}> Afficher {{ titre|lower }}</label>
+  <p class="muted small">{{ aide }}</p>
   <div class="grille">
-    <label>Format<select name="{{ p }}_format">{% for v, t in formats %}<option value="{{ v }}" {{ 'selected' if s[p ~ '_format'] == v }}>{{ t }}</option>{% endfor %}</select></label>
-    <label>Position<select name="{{ p }}_pos">{% for v, t in [('tl', 'En haut à gauche'), ('tc', 'En haut au milieu'), ('tr', 'En haut à droite'), ('c', 'Au centre'), ('bl', 'En bas à gauche'), ('bc', 'En bas au milieu'), ('br', 'En bas à droite')] %}<option value="{{ v }}" {{ 'selected' if s[p ~ '_pos'] == v }}>{{ t }}</option>{% endfor %}</select></label>
-    <label>Taille<select name="{{ p }}_size">{% for v, t in [('xs', 'Très petite'), ('s', 'Petite'), ('m', 'Moyenne'), ('l', 'Grande'), ('xl', 'Très grande'), ('xxl', 'Géante')] %}<option value="{{ v }}" {{ 'selected' if s[p ~ '_size'] == v }}>{{ t }}</option>{% endfor %}</select></label>
-    <label>Police<select name="{{ p }}_font">{% for v, t in [('classique', 'Classique'), ('moderne', 'Moderne'), ('elegante', 'Élégante (serif)'), ('horloge', 'Horloge (chiffres fixes)')] %}<option value="{{ v }}" {{ 'selected' if s[p ~ '_font'] == v }}>{{ t }}</option>{% endfor %}</select></label>
-    <label>Épaisseur<select name="{{ p }}_weight">{% for v, t in [('light', 'Fine'), ('regular', 'Normale'), ('bold', 'Grasse')] %}<option value="{{ v }}" {{ 'selected' if s[p ~ '_weight'] == v }}>{{ t }}</option>{% endfor %}</select></label>
-    <label>Effet<select name="{{ p }}_effect">{% for v, t in [('contour', 'Contour noir'), ('ombre', 'Ombre'), ('fond', 'Fond sombre'), ('aucun', 'Aucun')] %}<option value="{{ v }}" {{ 'selected' if s[p ~ '_effect'] == v }}>{{ t }}</option>{% endfor %}</select></label>
+    <label>Format{{ choix(p ~ '_format', formats, s[p ~ '_format']) }}</label>
+    <label>Position{{ choix(p ~ '_pos', [('tl', 'En haut à gauche'), ('tc', 'En haut au milieu'), ('tr', 'En haut à droite'), ('c', 'Au centre'), ('bl', 'En bas à gauche'), ('bc', 'En bas au milieu'), ('br', 'En bas à droite')], s[p ~ '_pos']) }}</label>
+    <label>Taille{{ choix(p ~ '_size', [('xs', 'Très petite'), ('s', 'Petite'), ('m', 'Moyenne'), ('l', 'Grande'), ('xl', 'Très grande'), ('xxl', 'Géante')], s[p ~ '_size']) }}</label>
+    <label>Police{{ choix(p ~ '_font', [('classique', 'Classique'), ('moderne', 'Moderne'), ('elegante', 'Élégante (serif)'), ('horloge', 'Horloge (chiffres fixes)')], s[p ~ '_font']) }}</label>
+    <label>Épaisseur{{ choix(p ~ '_weight', [('light', 'Fine'), ('regular', 'Normale'), ('bold', 'Grasse')], s[p ~ '_weight']) }}</label>
+    <label>Effet{{ choix(p ~ '_effect', [('contour', 'Contour noir'), ('ombre', 'Ombre'), ('fond', 'Fond sombre'), ('aucun', 'Aucun')], s[p ~ '_effect']) }}</label>
     <label>Couleur<input type="color" name="{{ p }}_color" value="{{ s[p ~ '_color'] }}"></label>
     <label class="check"><input type="checkbox" name="{{ p }}_italic" {{ 'checked' if s[p ~ '_italic'] }}> Italique</label>
   </div>
-</fieldset>
+</div>
 {% endmacro %}
 {% set iv = s.interval %}
 {% if iv % 3600 == 0 %}{% set unit, val = 3600, iv // 3600 %}{% elif iv % 60 == 0 %}{% set unit, val = 60, iv // 60 %}{% else %}{% set unit, val = 1, iv %}{% endif %}
-<form method="post" class="card settings">
+<form method="post" class="settings reglages">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <h1>Affichage</h1>
-  <label>Durée par photo
-    <span class="row"><input type="number" name="interval" min="1" max="86400" value="{{ val }}" style="width:6em">
-    <select name="interval_unit"><option value="1" {{ 'selected' if unit == 1 }}>secondes</option><option value="60" {{ 'selected' if unit == 60 }}>minutes</option><option value="3600" {{ 'selected' if unit == 3600 }}>heures</option></select></span>
-  </label>
-  <label>Ordre
-    <select name="order">
-      <option value="random" {{ 'selected' if s.order == 'random' }}>Aléatoire (sans répétition)</option>
-      <option value="date" {{ 'selected' if s.order == 'date' }}>Chronologique (date de prise de vue)</option>
-      <option value="name" {{ 'selected' if s.order == 'name' }}>Par nom</option>
-    </select>
-  </label>
-  <label>Transition
-    <select name="transition">
-      <option value="fade" {{ 'selected' if s.transition == 'fade' }}>Fondu enchaîné</option>
-      <option value="none" {{ 'selected' if s.transition == 'none' }}>Aucune</option>
-    </select>
-  </label>
-  <label>Cadrage
-    <select name="fit">
-      <option value="contain" {{ 'selected' if s.fit == 'contain' }}>Ajuster (photo entière)</option>
-      <option value="cover" {{ 'selected' if s.fit == 'cover' }}>Remplir l'écran (rognage)</option>
-    </select>
-  </label>
-  <label class="check"><input type="checkbox" name="blur_background" {{ 'checked' if s.blur_background }}> Fond flou pour combler les bandes</label>
-  <label>Rotation de l'écran
-    <select name="rotation">{% for r in [0, 90, 180, 270] %}<option value="{{ r }}" {{ 'selected' if s.rotation == r }}>{{ r }}°</option>{% endfor %}</select>
-  </label>
-  <label class="check"><input type="checkbox" name="pair_photos" {{ 'checked' if s.pair_photos }}> Deux photos à la fois : 2 portraits côte à côte (écran à 0° ou 180°), 2 paysages l'un au-dessus de l'autre (écran à 90° ou 270°)</label>
-  <fieldset>
-    <legend>Albums diffusés (aucun coché = tous)</legend>
-    {% for a in albums %}<label class="check"><input type="checkbox" name="albums" value="{{ a }}" {{ 'checked' if a in s.albums }}> {{ a }}</label>{% endfor %}
-  </fieldset>
-  <fieldset>
-    <legend>Heure et date à l'écran</legend>
+
+  <details class="card section" data-id="diaporama" open>
+    <summary><b>Diaporama</b><span class="muted small">Durée, ordre, albums</span></summary>
+    <div class="grille">
+      <label>Durée par photo
+        <span class="row"><input type="number" name="interval" min="1" max="86400" value="{{ val }}" style="width:6em">
+        {{ choix('interval_unit', [(1, 'secondes'), (60, 'minutes'), (3600, 'heures')], unit) }}</span>
+      </label>
+      <label>Ordre{{ choix('order', [('random', 'Aléatoire (sans répétition)'), ('date', 'Chronologique (date de prise de vue)'), ('name', 'Par nom')], s.order) }}</label>
+      <label>Transition{{ choix('transition', [('fade', 'Fondu enchaîné'), ('none', 'Aucune')], s.transition) }}</label>
+    </div>
+    <label class="check"><input type="checkbox" name="event_mode" {{ 'checked' if s.event_mode }}> Mode événement (nouvelles photos en priorité)</label>
+    <fieldset>
+      <legend>Albums diffusés (aucun coché = tous)</legend>
+      {% for a in albums %}<label class="check"><input type="checkbox" name="albums" value="{{ a }}" {{ 'checked' if a in s.albums }}> {{ a }}</label>{% endfor %}
+    </fieldset>
+  </details>
+
+  <details class="card section" data-id="ecran">
+    <summary><b>Écran et cadrage</b><span class="muted small">Rotation, deux photos, fond flou</span></summary>
+    <div class="grille">
+      <label>Rotation de l'écran{{ choix('rotation', [(0, '0°'), (90, '90°'), (180, '180°'), (270, '270°')], s.rotation) }}</label>
+      <label>Cadrage{{ choix('fit', [('contain', 'Ajuster (photo entière)'), ('cover', "Remplir l'écran (rognage)")], s.fit) }}</label>
+    </div>
+    <label class="check"><input type="checkbox" name="blur_background" {{ 'checked' if s.blur_background }}> Fond flou pour combler les bandes</label>
+    <label class="check"><input type="checkbox" name="pair_photos" {{ 'checked' if s.pair_photos }}> Deux photos à la fois : 2 portraits côte à côte (écran à 0° ou 180°), 2 paysages l'un au-dessus de l'autre (écran à 90° ou 270°)</label>
+  </details>
+
+  <details class="card section" data-id="textes" open>
+    <summary><b>Heure et dates à l'écran</b><span class="muted small">Heure, date du jour, date de la photo</span></summary>
     <div id="apercu" class="apercu" aria-hidden="true"></div>
-    <p class="muted small">Aperçu approximatif : l'heure et la date se règlent chacune de leur côté.</p>
-    {{ texte('time', "Heure", [('hm', format_time(now, 'hm')), ('h', format_time(now, 'h')), ('12', format_time(now, '12') ~ ' (sur 12 heures)')]) }}
-    {{ texte('date', "Date du jour", [('long', format_date(now, 'long')), ('long_annee', format_date(now, 'long_annee')), ('court', format_date(now, 'court')), ('chiffres', format_date(now, 'chiffres'))]) }}
-  </fieldset>
-  <label class="check"><input type="checkbox" name="show_caption" {{ 'checked' if s.show_caption }}> Afficher la date de la photo</label>
-  <label class="check"><input type="checkbox" name="event_mode" {{ 'checked' if s.event_mode }}> Mode événement (nouvelles photos en priorité)</label>
-  <fieldset>
-    <legend>Mise en veille</legend>
+    <p class="muted small">Aperçu approximatif. Chaque élément se règle dans son onglet.</p>
+    <div class="onglets" role="tablist">
+      {% for p, show, titre in [('time', 'show_time', 'Heure'), ('date', 'show_date', 'Date du jour'), ('photo', 'show_caption', 'Date de la photo')] %}
+      <button type="button" role="tab" data-p="{{ p }}" aria-selected="{{ 'true' if p == 'time' else 'false' }}"><span class="voyant" data-show="{{ show }}"></span>{{ titre }}</button>
+      {% endfor %}
+    </div>
+    {{ texte('time', 'show_time', "l'heure", [('hm', format_time(now, 'hm')), ('h', format_time(now, 'h')), ('12', format_time(now, '12') ~ ' (sur 12 heures)')], "Mise à jour chaque minute.") }}
+    {{ texte('date', 'show_date', "la date du jour", [('long', format_date(now, 'long')), ('long_annee', format_date(now, 'long_annee')), ('court', format_date(now, 'court')), ('chiffres', format_date(now, 'chiffres'))], "La date d'aujourd'hui, mise à jour à minuit.") }}
+    {{ texte('photo', 'show_caption', "la date de la photo", [('chiffres', format_photo_date(date_exemple, 'chiffres')), ('long', format_photo_date(date_exemple, 'long')), ('court', format_photo_date(date_exemple, 'court')), ('mois', format_photo_date(date_exemple, 'mois')), ('annee', format_photo_date(date_exemple, 'annee'))], "Date de prise de vue, dans chaque photo (les deux quand elles sont deux), précédée de la légende si la photo en a une. Rien ne s'affiche si la date est inconnue.") }}
+  </details>
+
+  <details class="card section" data-id="veille">
+    <summary><b>Mise en veille</b><span class="muted small">{{ ('Allumé de ' ~ s.schedule_on ~ ' à ' ~ s.schedule_off) if s.schedule_enabled else 'Écran toujours allumé' }}</span></summary>
     <label class="check"><input type="checkbox" name="schedule_enabled" {{ 'checked' if s.schedule_enabled }}> Éteindre l'écran la nuit</label>
     <span class="row">Allumé de <input type="time" name="schedule_on" value="{{ s.schedule_on }}"> à <input type="time" name="schedule_off" value="{{ s.schedule_off }}"></span>
-  </fieldset>
-  <fieldset>
-    <legend>QR code dans un coin de l'écran</legend>
+  </details>
+
+  <details class="card section" data-id="qr">
+    <summary><b>QR code et invités</b><span class="muted small">{{ {'standard': 'QR code de connexion', 'invite': 'QR code invité'}.get(s.qr_mode, 'Aucun QR code') }}</span></summary>
     <label class="check"><input type="radio" name="qr_mode" value="off" {{ 'checked' if s.qr_mode not in ('standard', 'invite') }}> Aucun</label>
     <label class="check"><input type="radio" name="qr_mode" value="standard" {{ 'checked' if s.qr_mode == 'standard' }}> Standard : ouvre la page de connexion du cadre (il faut un compte)</label>
     <label class="check"><input type="radio" name="qr_mode" value="invite" {{ 'checked' if s.qr_mode == 'invite' }}> Invité : ajoute des photos sans compte</label>
-    <label>Coin
-      <select name="qr_corner">{% for v, t in [('tr', 'En haut à droite'), ('tl', 'En haut à gauche'), ('br', 'En bas à droite'), ('bl', 'En bas à gauche')] %}<option value="{{ v }}" {{ 'selected' if s.qr_corner == v }}>{{ t }}</option>{% endfor %}</select>
-    </label>
-    <label>Taille
-      <select name="qr_size">{% for v, t in [('s', 'Petit'), ('m', 'Moyen'), ('l', 'Grand')] %}<option value="{{ v }}" {{ 'selected' if (s.qr_size or 'm') == v }}>{{ t }}</option>{% endfor %}</select>
-    </label>
+    <div class="grille">
+      <label>Coin{{ choix('qr_corner', [('tr', 'En haut à droite'), ('tl', 'En haut à gauche'), ('br', 'En bas à droite'), ('bl', 'En bas à gauche')], s.qr_corner) }}</label>
+      <label>Taille{{ choix('qr_size', [('s', 'Petit'), ('m', 'Moyen'), ('l', 'Grand')], s.qr_size or 'm') }}</label>
+    </div>
     <fieldset class="guest-albums">
       <legend>Albums ouverts aux invités</legend>
       <label class="check"><input type="radio" name="guest_all" value="1" {{ 'checked' if s.guest_all }}> Tous les albums</label>
@@ -96,8 +98,9 @@
       {% if s.qr_mode == 'invite' %}<br><button type="button" class="small" onclick="renew()">Nouveau QR code invité</button>{% endif %}</div>
     </div>
     {% endif %}
-  </fieldset>
-  <button class="primary">Enregistrer</button>
+  </details>
+
+  <div class="enregistrer"><button class="primary">Enregistrer</button></div>
 </form>
 {% endblock %}
 {% block scripts %}
@@ -113,19 +116,38 @@
 (function () {
   const box = document.getElementById("apercu"), form = box.closest("form");
   const sizes = {xs: .5, s: .7, m: 1, l: 1.6, xl: 2.4, xxl: 3.6}, weights = {light: 300, regular: 400, bold: 700};
+  const shows = {time: "show_time", date: "show_date", photo: "show_caption"};
   fetch("/api/now").then(r => r.json()).then(c => {
     if (c.photo) box.style.backgroundImage = "url('/vignette/" + encodeURIComponent(c.album) + "/" + encodeURIComponent(c.photo) + "')";
   }).catch(() => {});
   function val(n) { const e = form.elements[n]; return e.type === "checkbox" ? e.checked : e.value; }
+  // onglets Heure / Date du jour / Date de la photo
+  const tabs = document.querySelectorAll(".onglets [role=tab]");
+  function choisir(p) {
+    tabs.forEach(b => b.setAttribute("aria-selected", b.dataset.p === p ? "true" : "false"));
+    document.querySelectorAll(".onglet-panneau").forEach(d => d.hidden = d.dataset.p !== p);
+    try { localStorage.setItem("cadre-onglet", p); } catch (e) {}
+  }
+  tabs.forEach(b => b.onclick = () => choisir(b.dataset.p));
+  try { const p = localStorage.getItem("cadre-onglet"); if (shows[p]) choisir(p); } catch (e) {}
+  // sections repliables : on se souvient de celles qui sont ouvertes
+  document.querySelectorAll("details.section").forEach(d => {
+    try { const o = localStorage.getItem("cadre-section-" + d.dataset.id); if (o !== null) d.open = o === "1"; } catch (e) {}
+    d.addEventListener("toggle", () => {
+      try { localStorage.setItem("cadre-section-" + d.dataset.id, d.open ? "1" : "0"); } catch (e) {}
+      draw();
+    });
+  });
   function draw() {
+    document.querySelectorAll(".voyant").forEach(v => v.classList.toggle("on", val(v.dataset.show)));
     const portrait = +val("rotation") % 180;
     box.style.width = portrait ? "236px" : "";
     box.style.height = portrait ? "420px" : box.clientWidth * 9 / 16 + "px";
     const h = box.clientHeight, unit = Math.max(14 * h / 1080, h / 22), pad = unit / 2;
     box.innerHTML = "";
     const groups = {};
-    for (const p of ["time", "date"]) {
-      if (!val("show_" + p)) continue;
+    for (const p of ["photo", "time", "date"]) {  // du bord vers l'intérieur
+      if (!val(shows[p])) continue;
       const sel = form.elements[p + "_format"], e = document.createElement("div");
       e.textContent = sel.options[sel.selectedIndex].text.replace(" (sur 12 heures)", "");
       const fs = unit * (sizes[val(p + "_size")] || 1), fx = val(p + "_effect"), sw = Math.max(1, fs / 19);
