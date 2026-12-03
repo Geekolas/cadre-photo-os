@@ -200,6 +200,16 @@ def test_telegram():
     recevoir.tg_poll_once(timeout=0)
     assert len(cc.list_photos(cc.DEFAULT_ALBUM)) == 3 and "42" in recevoir.load()["telegram"]["pending"]
 
+    # bloquée : plus de demande ni de réponse du bot
+    c.post("/api/recevoir", json={"action": "block", "canal": "telegram", "id": "42"}, headers=H)
+    TG["sent"].clear()
+    TG["updates"] = [msg(42, 8, text="/start")]
+    recevoir.tg_poll_once(timeout=0)
+    t = recevoir.load()["telegram"]
+    assert t["pending"] == {} and "42" in t["blocked"] and TG["sent"] == []
+    c.post("/api/recevoir", json={"action": "unblock", "canal": "telegram", "id": "42"}, headers=H)
+    assert recevoir.load()["telegram"]["blocked"] == {}
+
     # désactiver : le jeton est effacé
     c.post("/api/recevoir", json={"action": "telegram", "token": ""}, headers=H)
     assert not recevoir.load()["telegram"].get("token")
@@ -296,6 +306,8 @@ def test_mail():
         4: mail("Pub <promo@magasin.fr>", "Soldes", images=[photo]),
         5: mail("Papy <papy@orange.fr>", "Faux", images=[photo], auth="mx.google.com; dmarc=fail"),
         6: mail("Papy <papy@orange.fr>", "Rien", images=[]),
+        8: mail("Inconnu <inconnu@exemple.fr>", "Bonjour", images=[]),
+        9: mail("Tata Jo <tata@free.fr>", "TR: Le mariage", images=[photo, jpeg_bytes(1200, 1600)]),
     }
     assert recevoir.mail_check_once() == 2  # pièce jointe + image dans le texte, pas le logo
     assert BOX["logins"][-1] == ("cadre.mamie@gmail.com", "abcdefghijklmnop")  # espaces retirés pour Gmail
@@ -303,16 +315,68 @@ def test_mail():
     assert len(photos) == 2 and all(cc.caption_from_name(p).startswith("Les vacances") for p in photos), photos
     assert all(webapp.owners()["Famille/" + p] == "recu:Papy" for p in photos)
     assert BOX["seen"] == {3, 6}
-    assert list(recevoir.load()["mail"]["pending"]) == ["promo@magasin.fr"]  # l'usurpation n'est pas proposée
+    # inconnus avec photos : proposés (pas l'usurpation, pas le mail sans photo)
+    pend = recevoir.load()["mail"]["pending"]
+    assert list(pend) == ["promo@magasin.fr", "tata@free.fr"], pend
     assert open(cc.CMD_FILE).read() == "reload"  # affichage immédiat désactivé
+    tata = pend["tata@free.fr"]
+    assert tata["name"] == "Tata Jo" and tata["subject"] == "Le mariage" and len(tata["files"]) == 2
     page = c.get("/systeme").get_data(as_text=True)
-    assert "E-mails ignorés récemment" in page and "promo@magasin.fr" in page
+    assert "E-mails avec photos à trier" in page and "promo@magasin.fr" in page and "Le mariage" in page
+    th = "/recevoir/attente/mail/%s/%s" % (tata["hid"], tata["files"][0]["f"])
+    assert th in page
+    r = c.get(th)
+    assert r.status_code == 200 and Image.open(io.BytesIO(r.data)).size[0] <= 360
+    assert webapp.app.test_client().get(th).status_code == 302  # réservé aux administrateurs
+    assert c.get("/recevoir/attente/mail/../config/recevoir.json").status_code == 404
+
+    # autoriser : liste blanche, et ses photos en attente arrivent sur le cadre
+    r = c.post("/api/recevoir", json={"action": "allow", "canal": "mail", "id": "tata@free.fr", "account": "léa"},
+               headers=H)
+    assert r.get_json()["photos"] == 2, r.data
+    assert recevoir.load()["mail"]["allowed"]["tata@free.fr"] == {"name": "Tata Jo", "account": "léa"}
+    assert not os.path.exists(recevoir.hold_dir("mail", "tata@free.fr"))
+    photos = cc.list_photos("Famille")
+    assert len(photos) == 4 and sum(cc.caption_from_name(p).startswith("Le mariage") for p in photos) == 2
+
+    # bloquer : liste noire, plus rien n'est proposé ni importé
+    hd = recevoir.hold_dir("mail", "promo@magasin.fr")
+    assert os.path.isdir(hd)
+    assert c.post("/api/recevoir", json={"action": "block", "canal": "mail", "id": "promo@magasin.fr"},
+                  headers=H).status_code == 200
+    m = recevoir.load()["mail"]
+    assert m["pending"] == {} and m["blocked"]["promo@magasin.fr"]["name"] == "Pub" and not os.path.exists(hd)
+    assert recevoir.mail_handle(mail("promo@magasin.fr", "Promo", images=[photo])) is None
+    assert recevoir.load()["mail"]["pending"] == {}
+    assert "Bloqués (1)" in c.get("/systeme").get_data(as_text=True)
+
+    # erreur : on sort l'adresse de la liste noire, et de la liste blanche
+    c.post("/api/recevoir", json={"action": "unblock", "canal": "mail", "id": "promo@magasin.fr"}, headers=H)
+    assert recevoir.load()["mail"]["blocked"] == {}
+    recevoir.mail_handle(mail("promo@magasin.fr", "Promo", images=[photo]))
+    assert list(recevoir.load()["mail"]["pending"]) == ["promo@magasin.fr"]
+    c.post("/api/recevoir", json={"action": "refuse", "canal": "mail", "id": "promo@magasin.fr"}, headers=H)
+    assert recevoir.load()["mail"]["pending"] == {} and not os.path.exists(hd)
+    c.post("/api/recevoir", json={"action": "remove", "canal": "mail", "id": "tata@free.fr"}, headers=H)
+    assert "tata@free.fr" not in recevoir.load()["mail"]["allowed"]
+    # bloquer une adresse autorisée la sort de la liste blanche, autoriser la débloque
+    c.post("/api/recevoir", json={"action": "block", "canal": "mail", "id": "papy@orange.fr"}, headers=H)
+    m = recevoir.load()["mail"]
+    assert "papy@orange.fr" in m["blocked"] and "papy@orange.fr" not in m["allowed"]
+    c.post("/api/recevoir", json={"action": "allow", "canal": "mail", "id": "papy@orange.fr", "name": "Papy"}, headers=H)
+    m = recevoir.load()["mail"]
+    assert "papy@orange.fr" not in m["blocked"] and m["allowed"]["papy@orange.fr"]["name"] == "Papy"
+
+    # au plus 6 photos gardées par inconnu
+    recevoir.mail_handle(mail("x@y.fr", "beaucoup", images=[photo] * 8))
+    p = recevoir.load()["mail"]["pending"]["x@y.fr"]
+    assert len(p["files"]) == 6 and p["n"] == 8 and len(os.listdir(recevoir.hold_dir("mail", "x@y.fr"))) == 6
 
     # relève suivante : rien de nouveau, puis un nouveau message seulement
     assert recevoir.mail_check_once() == 0
-    BOX["msgs"][7] = mail("papy@orange.fr", "", images=[photo])
+    BOX["msgs"][10] = mail("papy@orange.fr", "", images=[photo])
     assert recevoir.mail_check_once() == 1
-    assert len(cc.list_photos("Famille")) == 3
+    assert len(cc.list_photos("Famille")) == 5
 
     # boîte vidée et recréée (UIDVALIDITY différent) : on repart des messages récents
     BOX["validity"] = b"778"

@@ -13,10 +13,12 @@ import datetime
 import email
 import email.policy
 import email.utils
+import hashlib
 import imaplib
 import json
 import os
 import re
+import shutil
 import socket
 import threading
 import urllib.error
@@ -32,7 +34,9 @@ MAIL_EVERY = 180                  # relève de la boîte toutes les 3 minutes
 MAX_PHOTO = 25 * 1024 * 1024      # Telegram ne donne pas plus de 20 Mo aux bots
 MAX_MAIL = 60 * 1024 * 1024
 MIN_IMAGE = 15000                 # en dessous : logo, signature, pixel espion…
-MAX_PENDING = 8
+MAX_PENDING = 12
+MAX_HELD = 6                      # photos gardées en attente par expéditeur inconnu
+HOLD_DIR = os.path.join(cc.DATA_DIR, ".attente")
 CHANNELS = ("telegram", "mail")
 IMAGE_EXT = (".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif")
 
@@ -61,6 +65,7 @@ def load():
         ch = d.setdefault(c, {})
         ch.setdefault("allowed", {})
         ch.setdefault("pending", {})
+        ch.setdefault("blocked", {})   # liste noire : ignorés sans rien proposer
     return d
 
 
@@ -87,18 +92,93 @@ def _set_status(channel, ok, message, **kw):
     st.update(kw, ok=ok, message=message, at=_now())
 
 
-def add_pending(channel, key, name, detail=""):
-    """Personne inconnue qui a écrit : proposée dans la page Système. True si nouvelle."""
+def hold_id(key):
+    return hashlib.sha1(key.encode("utf-8")).hexdigest()[:16]
+
+
+def hold_dir(channel, key):
+    """Dossier où attendent les photos d'un expéditeur inconnu, le temps qu'on l'autorise."""
+    return os.path.join(HOLD_DIR, channel, hold_id(key))
+
+
+def _rm_hold(channel, key):
+    for base in (HOLD_DIR, os.path.join(cc.THUMBS_DIR, ".attente")):
+        shutil.rmtree(os.path.join(base, channel, hold_id(key)), ignore_errors=True)
+
+
+def add_pending(channel, key, name, detail="", subject="", images=()):
+    """Personne inconnue qui a écrit : proposée dans la page Système, avec ses dernières
+    photos gardées de côté (images = [(données, nom du fichier)]). True si nouvelle.
+    Une personne de la liste noire est ignorée."""
     def f(d):
         ch = d[channel]
-        if key in ch["allowed"]:
+        if key in ch["allowed"] or key in ch["blocked"]:
             return False
         new = key not in ch["pending"]
-        ch["pending"][key] = {"name": name[:40], "detail": detail[:60], "at": _now()}
+        p = ch["pending"].pop(key, None) or {}
+        files = p.get("files", [])
+        hd = hold_dir(channel, key)
+        for data, fn in images:
+            os.makedirs(hd, exist_ok=True)
+            n = p.get("seq", 0) + 1
+            p["seq"] = n
+            ext = os.path.splitext(fn)[1].lower()
+            f_name = "%d%s" % (n, ext if ext in IMAGE_EXT else ".jpg")
+            cc.atomic_write(os.path.join(hd, f_name), data)
+            files.append({"f": f_name, "fn": fn[:80], "cap": subject})
+        for old in files[:-MAX_HELD]:  # on ne garde que les plus récentes
+            try:
+                os.unlink(os.path.join(hd, old["f"]))
+            except OSError:
+                pass
+        p.update(name=name[:40], detail=detail[:60], at=_now(), files=files[-MAX_HELD:],
+                 hid=hold_id(key), n=p.get("n", 0) + len(images))
+        if subject:
+            p["subject"] = subject
+        ch["pending"][key] = p  # en dernier : la plus récente
         while len(ch["pending"]) > MAX_PENDING:  # on garde les plus récentes
-            ch["pending"].pop(next(iter(ch["pending"])))
+            oldest = next(iter(ch["pending"]))
+            ch["pending"].pop(oldest)
+            _rm_hold(channel, oldest)
         return new
     return update(f)
+
+
+def drop_pending(channel, key):
+    """Oublie une demande et les photos qui l'attendaient. Renvoie la demande."""
+    p = update(lambda d: d[channel]["pending"].pop(key, None))
+    _rm_hold(channel, key)
+    return p
+
+
+def release_pending(channel, key, pending, entry):
+    """Expéditeur autorisé : ses photos en attente arrivent sur le cadre."""
+    names = []
+    cfg = load()
+    hd = hold_dir(channel, key)
+    for it in (pending or {}).get("files", []):
+        try:
+            with open(os.path.join(hd, it["f"]), "rb") as fh:
+                data = fh.read()
+            names.append(_importer(data, it.get("fn") or it["f"], cfg["album"], entry, it.get("cap") or ""))
+        except Exception:
+            continue
+    _rm_hold(channel, key)
+    if names:
+        _received(channel, cfg["album"], names, entry)
+    return names
+
+
+def block(channel, key, name=""):
+    """Liste noire : plus rien n'est proposé ni importé de cet expéditeur."""
+    def f(d):
+        ch = d[channel]
+        p = ch["pending"].pop(key, None) or {}
+        a = ch["allowed"].pop(key, None) or {}
+        ch["blocked"][key] = {"name": name or p.get("name") or a.get("name") or key.split("@")[0],
+                              "at": _now()}
+    update(f)
+    _rm_hold(channel, key)
 
 
 def public_view():
@@ -108,12 +188,12 @@ def public_view():
     return {
         "album": d["album"], "show_now": d["show_now"],
         "telegram": {"on": bool(t.get("token")), "bot": t.get("bot", ""),
-                     "allowed": t["allowed"], "pending": t["pending"],
+                     "allowed": t["allowed"], "pending": t["pending"], "blocked": t["blocked"],
                      "status": dict(status["telegram"])},
         "mail": {"on": bool(m.get("address") and m.get("password")),
                  "address": m.get("address", ""), "server": m.get("server", ""),
                  "auto_server": imap_server({"address": m.get("address", "")}) if m.get("address") else "",
-                 "allowed": m["allowed"], "pending": m["pending"],
+                 "allowed": m["allowed"], "pending": m["pending"], "blocked": m["blocked"],
                  "status": dict(status["mail"])},
     }
 
@@ -202,7 +282,7 @@ def tg_handle(token, u, last_group):
     entry = cfg["telegram"]["allowed"].get(uid)
     file_id, fname = _photo_of(m)
     if entry is None:
-        if private:
+        if private and uid not in cfg["telegram"]["blocked"]:
             name = " ".join(x for x in (frm.get("first_name"), frm.get("last_name")) if x) or uid
             add_pending("telegram", uid, name, "@" + frm["username"] if frm.get("username") else "")
             tg_send(token, m["chat"]["id"], WELCOME_PENDING)
@@ -319,23 +399,10 @@ def is_allowed_address(addr):
     return re.match(r"^[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$", addr or "", re.I) is not None
 
 
-def mail_handle(raw):
-    """Traite un e-mail brut. Renvoie le nombre de photos ajoutées, ou None si
-    l'expéditeur n'est pas autorisé."""
-    msg = email.message_from_bytes(raw, policy=email.policy.default)
-    name, addr = email.utils.parseaddr(str(msg.get("From") or ""))
-    addr = addr.strip().lower()
-    cfg = load()
-    entry = cfg["mail"]["allowed"].get(addr)
-    auth = " ".join(str(h) for h in (msg.get_all("Authentication-Results") or [])).lower()
-    if "dmarc=fail" in auth:  # adresse d'expéditeur usurpée
-        return None
-    if entry is None:
-        if is_allowed_address(addr):
-            add_pending("mail", addr, name or addr.split("@")[0], addr)
-        return None
-    caption = clean_subject(str(msg.get("Subject") or ""))
-    names = []
+def mail_images(msg):
+    """Photos d'un e-mail (pièces jointes et images dans le texte) : [(données, nom)].
+    Les petites images (logos, signatures) et les formats animés sont ignorés."""
+    out = []
     for part in msg.walk():
         if part.is_multipart():
             continue
@@ -346,10 +413,34 @@ def mail_handle(raw):
         if ctype in ("image/gif", "image/svg+xml", "image/x-icon", "image/bmp"):
             continue
         data = part.get_payload(decode=True)
-        if not data or len(data) < MIN_IMAGE:
+        if not data or len(data) < MIN_IMAGE or len(data) > MAX_PHOTO:
             continue
+        out.append((data, fn or "mail" + mimetype_ext(ctype)))
+    return out
+
+
+def mail_handle(raw):
+    """Traite un e-mail brut. Renvoie le nombre de photos ajoutées, ou None si
+    l'expéditeur n'est pas autorisé. Les photos d'un inconnu attendent dans la page
+    Système qu'on l'autorise (elles arrivent alors) ou qu'on le bloque."""
+    msg = email.message_from_bytes(raw, policy=email.policy.default)
+    name, addr = email.utils.parseaddr(str(msg.get("From") or ""))
+    addr = addr.strip().lower()
+    cfg = load()
+    entry = cfg["mail"]["allowed"].get(addr)
+    auth = " ".join(str(h) for h in (msg.get_all("Authentication-Results") or [])).lower()
+    if "dmarc=fail" in auth or addr in cfg["mail"]["blocked"]:  # usurpation, liste noire
+        return None
+    caption = clean_subject(str(msg.get("Subject") or ""))
+    images = mail_images(msg)
+    if entry is None:
+        if images and is_allowed_address(addr):  # sans photo : rien à proposer
+            add_pending("mail", addr, name or addr.split("@")[0], addr, caption, images)
+        return None
+    names = []
+    for data, fn in images:
         try:
-            names.append(_importer(data, fn or "mail" + mimetype_ext(ctype), cfg["album"], entry, caption))
+            names.append(_importer(data, fn, cfg["album"], entry, caption))
         except Exception:
             continue
     if names:

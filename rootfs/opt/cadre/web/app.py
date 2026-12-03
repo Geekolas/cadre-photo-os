@@ -635,26 +635,53 @@ def api_recevoir():
             ch = c[canal]
             p = ch["pending"].pop(key, None)
             if canal == "telegram" and p is None and key not in ch["allowed"]:
-                return None
+                return None, None
+            ch["blocked"].pop(key, None)  # autoriser sort de la liste noire
             entry = ch["allowed"].setdefault(key, {})
             entry["name"] = name or (p or {}).get("name") or entry.get("name") or key.split("@")[0]
             entry["account"] = account
-            return entry
-        entry = recevoir.update(f)
+            return entry, p
+        entry, p = recevoir.update(f)
         if entry is None:
             return jsonify(error="demande introuvable"), 404
+        n = len(recevoir.release_pending(canal, key, p, entry)) if p else 0
         if canal == "telegram" and ON_DEVICE:
             token = recevoir.load()["telegram"].get("token")
             if token:
                 recevoir.tg_send(token, key, "C'est bon, vous pouvez m'envoyer des photos : "
                                              "elles s'afficheront sur le cadre !")
+        return jsonify(ok=True, photos=n)
+    if action == "refuse":  # effacer une demande (et ses photos en attente)
+        recevoir.drop_pending(canal, key)
         return jsonify(ok=True)
-    if action in ("refuse", "remove"):
-        def f(c):
-            c[canal]["pending" if action == "refuse" else "allowed"].pop(key, None)
-        recevoir.update(f)
+    if action == "block":
+        if not key:
+            return jsonify(error="adresse manquante"), 400
+        recevoir.block(canal, key, name)
+        return jsonify(ok=True)
+    if action in ("remove", "unblock"):  # sortir de la liste blanche / noire
+        recevoir.update(lambda c: c[canal]["allowed" if action == "remove" else "blocked"].pop(key, None))
         return jsonify(ok=True)
     return jsonify(error="action inconnue"), 400
+
+
+@app.route("/recevoir/attente/<canal>/<hid>/<f>")
+@admin_required
+def recevoir_vignette(canal, hid, f):
+    """Miniature d'une photo envoyée par un expéditeur pas encore autorisé."""
+    hid, f = cc.safe_name(hid), cc.safe_name(f)
+    src = os.path.join(recevoir.HOLD_DIR, canal, hid, f)
+    if canal not in recevoir.CHANNELS or not hid or not f or not os.path.isfile(src):
+        abort(404)
+    tdir = os.path.join(cc.THUMBS_DIR, ".attente", canal, hid)
+    if not os.path.exists(os.path.join(tdir, f)):
+        try:
+            make_thumb(src, os.path.join(tdir, f))
+        except Exception:
+            abort(404)
+    resp = send_from_directory(tdir, f, mimetype="image/jpeg")
+    resp.headers["Cache-Control"] = "max-age=86400"
+    return resp
 
 
 # --------------------------------------------------------------------------

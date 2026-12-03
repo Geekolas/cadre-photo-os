@@ -224,7 +224,7 @@ Il faut l'application **Telegram** sur votre téléphone (gratuite). Vous allez 
 - Pour garder la qualité d'origine, on peut envoyer la photo « en tant que fichier » (trombone, puis **Fichier**). Les photos d'iPhone (HEIC) sont acceptées.
 - Les vidéos et les autocollants ne sont pas affichés.
 
-Pour retirer quelqu'un, appuyez sur **Retirer** à côté de son nom : ses photos déjà reçues restent sur le cadre. **Désactiver Telegram** arrête la réception en gardant la liste des personnes.
+Une demande dont vous ne voulez pas : **Ignorer** l'efface (la personne pourra redemander), **Bloquer** la met en liste noire (le bot ne lui répond plus, et **Débloquer** sous **Bloqués** annule). Pour retirer quelqu'un, appuyez sur **Retirer** à côté de son nom : ses photos déjà reçues restent sur le cadre. **Désactiver Telegram** arrête la réception en gardant la liste des personnes.
 
 ### E-mail (Gmail) : le plus simple pour ceux qui n'ont pas Telegram
 
@@ -247,8 +247,16 @@ Utilisez une adresse **réservée au cadre** plutôt que la vôtre : le cadre y 
 
 **Choisir qui peut envoyer**
 
-8. Sous **Ajouter un expéditeur**, tapez l'adresse e-mail de chaque personne de la famille (celle d'où elle enverra ses photos), son nom, et éventuellement son compte sur le cadre. Appuyez sur **Ajouter**.
-9. Les e-mails des autres adresses sont ignorés (publicités, inconnus). Ils apparaissent sous **E-mails ignorés récemment** : si c'était en fait un proche qui écrit depuis une autre adresse, appuyez sur **Accepter**, et ses prochains e-mails seront pris en compte.
+Pas besoin de taper les adresses : demandez simplement à chacun d'envoyer un premier e-mail avec une photo à l'adresse du cadre.
+
+8. Dans **Système**, chaque e-mail avec photos venant d'une adresse inconnue apparaît sous **E-mails avec photos à trier** : nom et adresse de l'expéditeur, objet, nombre de photos et miniatures. Ces photos attendent votre décision et ne passent pas encore sur le cadre.
+9. Pour chaque expéditeur :
+   - **Autoriser** le met dans la **liste blanche** : ses photos en attente arrivent aussitôt sur le cadre, puis tous ses prochains e-mails aussi. Choisissez avant, si vous voulez, son compte sur le cadre : il pourra gérer ses photos depuis la page du cadre.
+   - **Bloquer** le met dans la **liste noire** (publicité, inconnu…) : ses photos en attente sont effacées, et ses prochains e-mails seront ignorés sans plus apparaître.
+   - **Effacer** retire la ligne sans décider : s'il réécrit, il réapparaîtra.
+10. En cas d'erreur, rien n'est définitif : **Retirer** sort une adresse de la liste blanche, et **Débloquer**, sous **Bloqués**, la sort de la liste noire. Ses prochains e-mails vous seront alors de nouveau proposés.
+
+Les e-mails sans photo d'une adresse inconnue sont ignorés, sans rien proposer. Pour autoriser une adresse à l'avance, utilisez **Ajouter une adresse à la main**. Le cadre garde au plus les 6 dernières photos de chaque inconnu.
 
 **Envoyer des photos**
 
@@ -285,7 +293,7 @@ Utilisez une adresse **réservée au cadre** plutôt que la vôtre : le cadre y 
 | Telegram : « Telegram refuse ce code » | Recopiez le code du bot en entier depuis le message de BotFather. Si vous l'avez régénéré (`/revoke`), collez le nouveau. |
 | Telegram : « Ce bot est déjà utilisé par un autre cadre » | Un même bot ne peut servir qu'à un seul cadre : créez un bot par cadre. |
 | E-mail : « Gmail refuse la connexion » | Utilisez un **mot de passe d'application** (étape 9), pas le mot de passe du compte Google. Vérifiez que la validation en deux étapes est toujours active. |
-| Un e-mail envoyé n'arrive pas sur le cadre | Vérifiez que l'adresse de l'expéditeur est dans la liste (sinon elle apparaît sous « E-mails ignorés récemment »), et que l'e-mail n'est pas parti dans les spams de la boîte du cadre. |
+| Un e-mail envoyé n'arrive pas sur le cadre | Vérifiez que l'adresse de l'expéditeur est dans la liste (sinon elle apparaît sous « E-mails avec photos à trier », ou sous « Bloqués » si elle a été bloquée), et que l'e-mail n'est pas parti dans les spams de la boîte du cadre. |
 | Une photo n'apparaît pas | Le format n'est peut-être pas reconnu : un message s'affiche alors sous la barre d'envoi. Les photos que le cadre n'arrive pas à afficher sont listées dans **Système**. |
 
 > **Réinitialisation complète** (photos comprises) : même manipulation que pour le mot de passe oublié, mais écrivez le mot `photos` dans le fichier `reset`.
