@@ -32,7 +32,7 @@
 <section class="card">
   <h2>Ajouter un compte</h2>
   <label>Nom <input id="nn" maxlength="30" autocapitalize="words" placeholder="Par exemple : Mamie"></label>
-  <label>Mot de passe <input id="npw" type="text" minlength="6" autocomplete="off"></label>
+  <label>Mot de passe <input id="npw" type="password" minlength="6" autocomplete="new-password"></label>
   <label>Rôle <select id="nr"><option value="membre">Membre : ajoute des photos</option><option value="admin">Administrateur : tous les droits</option></select></label>
   <button class="primary" onclick="add()">Créer le compte</button>
   <p class="muted small">Transmettez le nom, le mot de passe et l'adresse http://{{ hostname }}.local à la personne. Elle pourra changer son mot de passe ensuite.</p>
