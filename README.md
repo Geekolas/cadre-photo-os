@@ -54,11 +54,19 @@ Ouvrez l'adresse affichée depuis un appareil connecté au même réseau. À la 
 
 - **Photos** : créer des albums, envoyer des photos (sélection multiple, glisser-déposer), supprimer, déplacer, et piloter la photo en cours (précédente, pause, suivante, masquer). Une photo masquée ne passe plus sur le cadre mais reste conservée : la page « Photos masquées » (lien sous les albums) permet de la réafficher ou de la supprimer définitivement.
 - **Affichage** : durée par photo, ordre, fondu, cadrage, fond flou, rotation, albums diffusés, heure à l'écran, mise en veille la nuit, mode événement.
-- **Système** : Wi-Fi, nom, fuseau horaire, redémarrer, éteindre.
+- **Système** : Wi-Fi, nom, fuseau horaire, mises à jour, redémarrer, éteindre.
 - **Comptes** : un compte par membre de la famille. Un **membre** ajoute des photos et peut supprimer ou déplacer celles qu'il a ajoutées ; il ne voit ni l'affichage ni le système. Un **administrateur** a tous les droits. Chaque vignette indique qui a ajouté la photo.
 - **QR code invité** (Affichage → « QR code dans un coin de l'écran ») : un QR code s'affiche dans le coin choisi des photos. En mode **Standard** il ouvre la page de connexion du cadre (adresse IP). En mode **Invité** il connecte sans compte : l'invité peut ajouter des photos et supprimer les siennes, rien d'autre. Repasser sur « Aucun » ou « Standard » coupe aussitôt l'accès des invités, et le réactiver crée un nouveau QR code (bouton « Nouveau QR code invité » pour le changer sans couper).
 
 Une photo ajoutée apparaît dans le diaporama en quelques secondes.
+
+### Mises à jour par internet
+
+Le cadre cherche chaque nuit (vers 3 h 30) une nouvelle version sur la page [Releases](../../releases) et l'installe tout seul. Dans **Système → Mises à jour**, on voit la version installée, on peut chercher et installer une mise à jour tout de suite, désactiver l'installation automatique, ou revenir à la version précédente.
+
+Seul le programme du cadre (afficheur et interface web) est remplacé : **photos, comptes, Wi-Fi et réglages sont conservés**, inutile de reflasher la carte. Si la nouvelle version ne démarre pas correctement, le cadre revient tout seul à la précédente, y compris après une coupure de courant pendant l'installation. Les changements du système lui-même (paquets Debian, services) demandent encore de reflasher.
+
+Les cadres flashés avec une version antérieure à celle qui apporte cette fonction doivent être reflashés une dernière fois.
 
 ### Réinitialisation
 
@@ -79,6 +87,7 @@ Créez un fichier vide nommé `reset` sur la partition bootfs : au démarrage su
 - **Afficheur** (`/opt/cadre/slideshow.py`) : Python + Pillow, qui dessine directement dans le framebuffer KMS (`/dev/fb0`), sans X ni navigateur, avec repli sur pygame/SDL2 en KMS/DRM. Il gère l'orientation EXIF, le fondu, le fond flou, la rotation et le planning de veille (extinction du signal HDMI).
 - **Interface web** (`/opt/cadre/web/app.py`) : Flask + waitress sur le port 80. Les photos sont redimensionnées pour l'écran, et leurs métadonnées (GPS compris) sont supprimées à l'envoi. Le HEIC passe par `heif-convert`.
 - **Réseau** : NetworkManager, avec repli en point d'accès et portail captif (`cadre-wifi`), et Avahi pour le nom en `.local`.
+- **Mises à jour** (`/usr/local/sbin/cadre-update`, minuteur `cadre-update.timer`) : chaque release contient `cadre-app-<version>.tar.gz` (le contenu de `/opt/cadre`, construit par `build/build-app.sh`). Le paquet est vérifié (SHA-256), installé dans `/data/app/versions/<version>`, puis `/data/app/current` pointe dessus ; les services passent par `cadre-app`, qui lance cette version ou, à défaut, celle de l'image. Si les services ne tiennent pas 20 secondes sans planter, retour à la version d'avant.
 - **Fiabilité** : services systemd redémarrés automatiquement, watchdog matériel, journaux en RAM, écritures atomiques. Racine en lecture seule en option (`LECTURE_SEULE=oui`, via l'overlay officiel de raspi-config).
 
 ### Construire soi-même
@@ -96,6 +105,6 @@ Tests hors matériel : `python3 tests/test_cadre.py`.
 
 ## État et limites (version de test)
 
-Pas encore fait (lots 4 et 5 du cahier des charges) : mises à jour A/B signées, export ZIP, compte contributeur, SMB/WebDAV, effet Ken Burns, HDMI-CEC.
+Pas encore fait (lots 4 et 5 du cahier des charges) : mise à jour complète du système (A/B), export ZIP, compte contributeur, SMB/WebDAV, effet Ken Burns, HDMI-CEC.
 
 Les services tournent en root pour simplifier cette première version.

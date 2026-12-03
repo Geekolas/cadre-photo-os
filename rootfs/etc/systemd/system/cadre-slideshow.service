@@ -7,7 +7,7 @@ Conflicts=getty@tty1.service
 [Service]
 Type=simple
 EnvironmentFile=-/run/cadre/env
-ExecStart=/usr/bin/python3 /opt/cadre/slideshow.py
+ExecStart=/usr/local/sbin/cadre-app slideshow
 Restart=always
 RestartSec=3
 Nice=-5

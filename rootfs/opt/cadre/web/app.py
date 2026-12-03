@@ -467,7 +467,86 @@ def systeme():
     return render_template("systeme.html", free=du.free, total=du.total, n=n, tz=tz,
                            ips=[i for i in ips if ":" not in i], wifi=_current_wifi(),
                            nets=_wifi_list(), screen=cc.read_json(cc.SCREEN_FILE, {}) or {},
-                           errors=errors)
+                           errors=errors, maj=_update_info(),
+                           auto_update=cc.load_settings().get("auto_update", True))
+
+
+# --------------------------------------------------------------------------
+# Mises à jour par internet (le travail est fait par /usr/local/sbin/cadre-update)
+# --------------------------------------------------------------------------
+UPDATER = os.environ.get("CADRE_UPDATER", "/usr/local/sbin/cadre-update")
+BUSY_STATES = ("check", "download", "install", "restart")
+
+
+def _previous_version():
+    """Version vers laquelle « Revenir à la version précédente » ramène, ou None."""
+    link = os.path.join(cc.APP_UPDATE_DIR, "previous")
+    try:
+        t = os.readlink(link)
+    except OSError:
+        return None
+    t = t if os.path.isabs(t) else os.path.join(cc.APP_UPDATE_DIR, t)
+    for p in (os.path.join(t, "VERSION"), "/etc/cadre-version"):
+        try:
+            v = open(p, encoding="utf-8").read().strip()
+            if v:
+                return v
+        except OSError:
+            pass
+    return None
+
+
+def _update_info():
+    st = cc.read_json(cc.UPDATE_STATUS_FILE, {}) or {}
+    busy = st.get("state") in BUSY_STATES
+    if busy:
+        # état resté « en cours » alors que plus rien ne tourne (coupure) : on l'ignore
+        try:
+            t = datetime.datetime.fromisoformat(st.get("updated_at", ""))
+            busy = (datetime.datetime.now(t.tzinfo) - t).total_seconds() < 20 * 60
+        except (TypeError, ValueError):
+            busy = False
+    prev = _previous_version()
+    return {"version": cc.app_version(), "latest": st.get("latest"),
+            "available": bool(st.get("available")) and st.get("latest") != cc.app_version(),
+            "checked_at": (st.get("checked_at") or "")[:16].replace("T", " à "),
+            "state": st.get("state") if busy or st.get("state") == "error" else "idle",
+            "busy": busy, "message": st.get("message") or "",
+            "previous": prev if prev and prev != cc.app_version() else None}
+
+
+@app.route("/api/maj")
+@admin_required
+def api_maj():
+    return jsonify(_update_info())
+
+
+@app.route("/api/maj", methods=["POST"])
+@admin_required
+def api_maj_action():
+    d = request.get_json(force=True, silent=True) or {}
+    action = d.get("action")
+    if action == "auto":
+        s = cc.load_settings()
+        s["auto_update"] = bool(d.get("on"))
+        cc.save_settings(s)
+        return jsonify(ok=True, auto_update=s["auto_update"])
+    if action not in ("check", "install", "rollback"):
+        return jsonify(error="action inconnue"), 400
+    if not ON_DEVICE:
+        return jsonify(_update_info(), simulated=True)
+    if action == "check":
+        try:
+            subprocess.run([UPDATER, "check"], capture_output=True, timeout=60)
+        except subprocess.TimeoutExpired:
+            pass
+        return jsonify(_update_info())
+    # installation / retour arrière dans un service à part : ils redémarrent cette interface
+    r = subprocess.run(["systemctl", "start", "--no-block", "cadre-update@%s.service" % action],
+                       capture_output=True, text=True, timeout=20)
+    if r.returncode != 0:
+        return jsonify(error="impossible de lancer la mise à jour"), 500
+    return jsonify(ok=True)
 
 
 # --------------------------------------------------------------------------

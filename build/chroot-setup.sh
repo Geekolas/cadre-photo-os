@@ -49,10 +49,11 @@ mkdir -p /var/lib/systemd/rfkill
 for f in /var/lib/systemd/rfkill/*; do [ -e "$f" ] && echo 0 > "$f"; done
 
 # nos services
-chmod +x /usr/local/sbin/cadre-boot /usr/local/sbin/cadre-wifi
-systemctl enable NetworkManager avahi-daemon cadre-boot cadre-slideshow cadre-web cadre-network
+chmod +x /usr/local/sbin/cadre-boot /usr/local/sbin/cadre-wifi /usr/local/sbin/cadre-app /usr/local/sbin/cadre-update
+systemctl enable NetworkManager avahi-daemon cadre-boot cadre-slideshow cadre-web cadre-network cadre-update.timer
 
 # version de l'image
 echo "${CADRE_VERSION:-dev}" > /etc/cadre-version
+echo "${CADRE_VERSION:-dev}" > /opt/cadre/VERSION
 
 rm -f /usr/sbin/policy-rc.d

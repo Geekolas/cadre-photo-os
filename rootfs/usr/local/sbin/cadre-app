@@ -1,0 +1,14 @@
+#!/bin/bash
+# Lance l'afficheur ou l'interface web avec la bonne version de l'appli :
+# celle installée par une mise à jour (/data/app/current), sinon celle de l'image.
+#   cadre-app slideshow | web
+APP=/opt/cadre
+CUR=/data/app/current
+if [ -f "$CUR/VERSION" ] && [ -f "$CUR/cadre_common.py" ] && [ -f "$CUR/slideshow.py" ] && [ -f "$CUR/web/app.py" ]; then
+  APP="$(readlink -f "$CUR")"
+fi
+case "${1:-}" in
+  slideshow) exec /usr/bin/python3 "$APP/slideshow.py" ;;
+  web)       exec /usr/bin/python3 "$APP/web/app.py" ;;
+  *) echo "usage : cadre-app slideshow|web" >&2; exit 2 ;;
+esac
