@@ -46,6 +46,12 @@ figure.sel .pick { display: none; }
 .vstage img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .vnav { position: absolute; top: 50%; transform: translateY(-50%); font-size: 2rem; line-height: 1; width: 48px; height: 64px; padding: 0; background: #0006 !important; border: 0 !important; z-index: 1; }
 #v-prev { left: 8px; } #v-next { right: 8px; }
+.apercu { position: relative; overflow: hidden; border-radius: 8px; margin: 4px auto 0; max-width: 100%; background: #3a4a5c linear-gradient(160deg, #6b8caf, #2c3440 70%) center/cover no-repeat; }
+.apercu .groupe { position: absolute; display: flex; flex-direction: column; gap: 0; pointer-events: none; }
+fieldset.texte .grille { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 0 12px; }
+fieldset.texte .grille label { margin: 6px 0; } fieldset.texte .grille select, fieldset.texte .grille input[type=color] { display: block; width: 100%; margin-top: 2px; }
+fieldset.texte .grille input[type=color] { height: 40px; padding: 4px; }
+fieldset.texte legend input { margin: 0; }
 .pw { position: relative; display: inline-flex; align-items: center; } label > .pw { display: flex; margin-top: 4px; }
 .pw > input { flex: 1; min-width: 0; width: 100%; padding-right: 44px; } .pw > .eye { position: absolute; right: 4px; border: 0; background: none; padding: 4px 8px; margin: 0; cursor: pointer; line-height: 1; }
 .guest-albums .sub { padding-left: 1.6em; }
