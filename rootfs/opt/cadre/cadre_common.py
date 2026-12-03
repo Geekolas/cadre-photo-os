@@ -21,6 +21,10 @@ SCREEN_FILE = os.path.join(RUN_DIR, "screen.json")
 AP_FILE = os.path.join(RUN_DIR, "ap-mode")
 WIFI_SCAN_FILE = os.path.join(RUN_DIR, "wifi-scan.json")
 
+# mises à jour par internet (voir /usr/local/sbin/cadre-update) : l'appli seule, hors photos
+APP_UPDATE_DIR = os.environ.get("CADRE_APP_DIR", os.path.join(DATA_DIR, "app"))
+UPDATE_STATUS_FILE = os.path.join(APP_UPDATE_DIR, "status.json")
+
 IMAGE_EXT = (".jpg", ".jpeg", ".png", ".webp")
 DEFAULT_ALBUM = "Général"
 
@@ -40,6 +44,7 @@ DEFAULT_SETTINGS = {
     "event_mode": False,        # nouvelles photos en priorité
     "qr_mode": "off",           # off | standard (page de connexion) | invite (sans compte)
     "qr_corner": "tr",          # tr | tl | br | bl : coin de l'écran pour le QR code
+    "auto_update": True,        # installer chaque nuit la nouvelle version de l'appli
 }
 
 
@@ -180,6 +185,20 @@ def invite_token():
     if load_settings().get("qr_mode") != "invite":
         return None
     return (read_json(INVITE_FILE, {}) or {}).get("token") or None
+
+
+def app_version():
+    """Version de l'appli qui tourne (fichier VERSION du paquet, sinon celle de l'image)."""
+    for p in (os.path.join(os.path.dirname(os.path.abspath(__file__)), "VERSION"),
+              "/etc/cadre-version"):
+        try:
+            with open(p, encoding="utf-8") as f:
+                v = f.read().strip()
+            if v:
+                return v
+        except OSError:
+            pass
+    return "dev"
 
 
 def local_ip():

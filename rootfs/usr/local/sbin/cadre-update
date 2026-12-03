@@ -1,0 +1,449 @@
+#!/usr/bin/python3
+"""Mise à jour de l'appli du cadre (afficheur + interface web) depuis les Releases GitHub.
+
+Seul le programme est remplacé : il est installé dans /data/app/versions/<version> et
+/data/app/current pointe dessus. Photos, comptes, Wi-Fi et réglages ne sont jamais touchés.
+Si la nouvelle version ne démarre pas, le cadre revient tout seul à la précédente.
+
+  cadre-update check     cherche une nouvelle version (sans rien installer)
+  cadre-update auto      chaque nuit : installe la nouvelle version si l'option est activée
+  cadre-update install   installe la dernière version publiée (bouton « Mettre à jour »)
+  cadre-update rollback  revient à la version précédente
+  cadre-update boot      au démarrage : annule une installation interrompue (coupure de courant)
+
+Volontairement hors de /opt/cadre : ce programme n'est pas remplacé par les mises à jour,
+il reste donc toujours capable de revenir en arrière.
+"""
+import datetime
+import fcntl
+import hashlib
+import json
+import os
+import py_compile
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import urllib.request
+
+APP_DIR = os.environ.get("CADRE_APP_DIR", "/data/app")
+FACTORY_DIR = os.environ.get("CADRE_FACTORY_DIR", "/opt/cadre")
+DATA_DIR = os.environ.get("CADRE_DATA", "/data")
+API_URL = os.environ.get("CADRE_UPDATE_API",
+                         "https://api.github.com/repos/geekolas/cadre-photo-os/releases/latest")
+WEB_PORT = int(os.environ.get("CADRE_PORT", "80"))
+SETTINGS_FILE = os.path.join(DATA_DIR, "config", "settings.json")
+
+VERSIONS = os.path.join(APP_DIR, "versions")
+CURRENT = os.path.join(APP_DIR, "current")    # absent = version d'origine de l'image
+PREVIOUS = os.path.join(APP_DIR, "previous")  # vers versions/<v> ou vers /opt/cadre
+PENDING = os.path.join(APP_DIR, "pending.json")
+STATUS = os.path.join(APP_DIR, "status.json")
+LOCK = os.path.join(APP_DIR, ".lock")
+
+PACKAGE_FORMAT = 1         # format de paquet compris par ce programme
+REQUIRED = ("VERSION", "cadre_common.py", "slideshow.py", "web/app.py")
+SERVICES = ("cadre-web", "cadre-slideshow")
+HEALTH_WAIT = float(os.environ.get("CADRE_UPDATE_HEALTH_WAIT", "90"))   # secondes max
+HEALTH_STABLE = float(os.environ.get("CADRE_UPDATE_HEALTH_STABLE", "20"))  # sans plantage
+USER_AGENT = "cadre-photo-os-updater"
+
+_REL = re.compile(r"^v?(\d{4})\.(\d{1,2})\.(\d{1,2})(?:[.-](\d+))?$")
+
+
+class UpdateError(Exception):
+    pass
+
+
+# ---------------------------------------------------------------------------
+# Petits utilitaires
+# ---------------------------------------------------------------------------
+def now():
+    return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def read_json(path, default=None):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def write_json(path, obj):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".tmp-")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(obj, f, ensure_ascii=False, indent=1)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
+def status(**kw):
+    """Met à jour l'état affiché dans la page Système."""
+    s = read_json(STATUS, {}) or {}
+    s.update(kw)
+    s["updated_at"] = now()
+    write_json(STATUS, s)
+    return s
+
+
+def set_link(link, target):
+    """Remplace un lien symbolique de façon atomique (ou le supprime si target est None)."""
+    if target is None:
+        try:
+            os.unlink(link)
+        except FileNotFoundError:
+            pass
+        return
+    tmp = link + ".tmp"
+    try:
+        os.unlink(tmp)
+    except FileNotFoundError:
+        pass
+    os.symlink(target, tmp)
+    os.replace(tmp, link)
+
+
+def link_target(link):
+    try:
+        t = os.readlink(link)
+    except OSError:
+        return None
+    return t if os.path.isabs(t) else os.path.join(os.path.dirname(link), t)
+
+
+def valid_app(d):
+    return bool(d) and all(os.path.isfile(os.path.join(d, f)) for f in REQUIRED)
+
+
+def active_dir():
+    """Dossier de l'appli utilisé par les services (même règle que cadre-app)."""
+    t = link_target(CURRENT)
+    return t if valid_app(t) else FACTORY_DIR
+
+
+def version_of(d):
+    for p in (os.path.join(d, "VERSION"), "/etc/cadre-version"):
+        try:
+            v = open(p, encoding="utf-8").read().strip()
+            if v:
+                return v
+        except OSError:
+            pass
+    return "dev"
+
+
+def current_version():
+    return version_of(active_dir())
+
+
+def parse_release(v):
+    m = _REL.match(v or "")
+    return tuple(int(x or 0) for x in m.groups()) if m else None
+
+
+def is_newer(latest, current):
+    """La version publiée est-elle plus récente ? (versions de test : jamais automatiquement)"""
+    a, b = parse_release(latest), parse_release(current)
+    return a is not None and b is not None and a > b
+
+
+def auto_enabled():
+    s = read_json(SETTINGS_FILE, {}) or {}
+    return s.get("auto_update", True) is not False
+
+
+# ---------------------------------------------------------------------------
+# GitHub
+# ---------------------------------------------------------------------------
+def _open(url, timeout=30):
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT,
+                                               "Accept": "application/vnd.github+json"})
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
+def fetch_latest():
+    """Dernière release publiée : {"version", "package", "sha256_url", "notes"}."""
+    try:
+        with _open(API_URL) as r:
+            rel = json.load(r)
+    except Exception as e:
+        raise UpdateError("impossible de joindre GitHub (%s)" % getattr(e, "reason", e))
+    tag = rel.get("tag_name") or ""
+    assets = {a.get("name"): a.get("browser_download_url") for a in rel.get("assets") or []}
+    pkg = next((n for n in sorted(assets) if re.match(r"^cadre-app-.+\.tar\.gz$", n or "")), None)
+    return {"version": tag, "package": assets.get(pkg) if pkg else None,
+            "package_name": pkg, "sha256_url": assets.get(pkg + ".sha256") if pkg else None,
+            "page": rel.get("html_url")}
+
+
+def download(url, dest, limit=50 * 1024 * 1024):
+    h = hashlib.sha256()
+    n = 0
+    try:
+        with _open(url, timeout=60) as r, open(dest, "wb") as f:
+            while True:
+                b = r.read(65536)
+                if not b:
+                    break
+                n += len(b)
+                if n > limit:
+                    raise UpdateError("paquet trop gros")
+                h.update(b)
+                f.write(b)
+    except UpdateError:
+        raise
+    except Exception as e:
+        raise UpdateError("téléchargement impossible (%s)" % getattr(e, "reason", e))
+    return h.hexdigest()
+
+
+# ---------------------------------------------------------------------------
+# Installation
+# ---------------------------------------------------------------------------
+def safe_extract(tar_path, dest):
+    with tarfile.open(tar_path, "r:gz") as t:
+        for m in t.getmembers():
+            name = m.name
+            if name.startswith("/") or ".." in name.split("/"):
+                raise UpdateError("paquet invalide (%s)" % name)
+            if not (m.isfile() or m.isdir()):
+                raise UpdateError("paquet invalide (%s)" % name)
+        try:
+            t.extractall(dest, filter="data")
+        except TypeError:  # Python sans filtre d'extraction : membres déjà vérifiés
+            t.extractall(dest)
+
+
+def prepare(info, work):
+    """Télécharge, vérifie et décompresse le paquet ; renvoie le dossier prêt à l'emploi."""
+    if not info.get("package") or not info.get("sha256_url"):
+        raise UpdateError("la version %s ne contient pas de paquet de mise à jour" % info["version"])
+    tgz = os.path.join(work, "app.tar.gz")
+    status(state="download", message="Téléchargement de la version %s…" % info["version"])
+    digest = download(info["package"], tgz)
+    shaf = os.path.join(work, "app.sha256")
+    download(info["sha256_url"], shaf, limit=4096)
+    expected = (open(shaf, encoding="utf-8").read().split() or [""])[0].lower()
+    if digest != expected:
+        raise UpdateError("paquet abîmé (empreinte SHA-256 différente)")
+    status(state="install", message="Installation de la version %s…" % info["version"])
+    out = os.path.join(work, "app")
+    os.makedirs(out)
+    safe_extract(tgz, out)
+    if not valid_app(out):
+        raise UpdateError("paquet incomplet")
+    man = read_json(os.path.join(out, "manifest.json"), {}) or {}
+    if int(man.get("format", 1)) > PACKAGE_FORMAT:
+        raise UpdateError("cette version demande de reflasher la carte (nouveau système)")
+    for root, _dirs, files in os.walk(out):
+        for f in files:
+            if f.endswith(".py"):
+                try:
+                    py_compile.compile(os.path.join(root, f), doraise=True)
+                except py_compile.PyCompileError as e:
+                    raise UpdateError("paquet invalide : %s" % e.msg.strip().splitlines()[-1])
+    return out
+
+
+def systemctl(*args, timeout=60):
+    return subprocess.run(["systemctl", *args], capture_output=True, text=True, timeout=timeout)
+
+
+def is_active(unit):
+    return systemctl("is-active", unit).stdout.strip() == "active"
+
+
+def n_restarts(unit):
+    out = systemctl("show", "-p", "NRestarts", "--value", unit).stdout.strip()
+    return int(out) if out.isdigit() else 0
+
+
+def restart_services():
+    systemctl("restart", *SERVICES, timeout=120)
+
+
+def web_responds():
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:%d/connexion" % WEB_PORT, timeout=5) as r:
+            return r.status < 500
+    except urllib.error.HTTPError as e:
+        return e.code < 500
+    except Exception:
+        return False
+
+
+def healthy(need_slideshow):
+    """La nouvelle version tourne-t-elle sans planter pendant HEALTH_STABLE secondes ?"""
+    base = {u: n_restarts(u) for u in SERVICES}
+    start = time.monotonic()
+    while time.monotonic() - start < HEALTH_WAIT:
+        time.sleep(3 if HEALTH_STABLE >= 3 else 0.05)
+        crashed = any(n_restarts(u) != base[u] for u in SERVICES
+                      if u != "cadre-slideshow" or need_slideshow)
+        if crashed:
+            return False
+        ok = web_responds() and (not need_slideshow or is_active("cadre-slideshow"))
+        if ok and time.monotonic() - start >= HEALTH_STABLE:
+            return True
+    return False
+
+
+def cleanup_versions():
+    keep = {os.path.realpath(p) for p in (link_target(CURRENT), link_target(PREVIOUS)) if p}
+    try:
+        names = os.listdir(VERSIONS)
+    except OSError:
+        return
+    for n in names:
+        p = os.path.join(VERSIONS, n)
+        if os.path.realpath(p) not in keep:
+            shutil.rmtree(p, ignore_errors=True)
+
+
+def switch_to(target):
+    """Fait pointer l'appli vers target (None ou /opt/cadre = version d'origine)."""
+    if target is None or os.path.realpath(target) == os.path.realpath(FACTORY_DIR):
+        set_link(CURRENT, None)
+    else:
+        set_link(CURRENT, target)
+
+
+def install(info):
+    cur_dir, cur_ver = active_dir(), current_version()
+    os.makedirs(VERSIONS, exist_ok=True)
+    work = tempfile.mkdtemp(dir=APP_DIR, prefix=".dl-")
+    try:
+        ready = prepare(info, work)
+        name = re.sub(r"[^A-Za-z0-9._-]", "_", info["version"])
+        dest = os.path.join(VERSIONS, name)
+        if os.path.realpath(dest) == os.path.realpath(cur_dir):
+            raise UpdateError("la version %s est déjà installée" % info["version"])
+        shutil.rmtree(dest, ignore_errors=True)
+        os.replace(ready, dest)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+    need_slideshow = is_active("cadre-slideshow")
+    # si le courant est coupé pendant l'essai, cadre-boot remettra l'ancienne version
+    write_json(PENDING, {"from": cur_dir, "to": dest, "version": info["version"], "at": now()})
+    set_link(PREVIOUS, cur_dir)
+    switch_to(dest)
+    status(state="restart", message="Redémarrage du cadre sur la version %s…" % info["version"])
+    restart_services()
+    if healthy(need_slideshow):
+        os.unlink(PENDING)
+        cleanup_versions()
+        return status(state="ok", version=info["version"], latest=info["version"], available=False,
+                      refused=None, message="Version %s installée." % info["version"],
+                      installed_at=now())
+    # échec : retour à la version d'avant
+    switch_to(cur_dir)
+    set_link(PREVIOUS, None)
+    restart_services()
+    os.unlink(PENDING)
+    shutil.rmtree(dest, ignore_errors=True)
+    raise UpdateError("la version %s n'a pas démarré correctement : retour à la version %s"
+                      % (info["version"], cur_ver), info["version"])
+
+
+# ---------------------------------------------------------------------------
+# Commandes
+# ---------------------------------------------------------------------------
+def check():
+    status(state="check", message="Recherche d'une mise à jour…")
+    info = fetch_latest()
+    cur = current_version()
+    available = bool(info["version"]) and info["version"] != cur and bool(info["package"]) \
+        and (is_newer(info["version"], cur) or parse_release(cur) is None)
+    status(state="idle", latest=info["version"], available=available, checked_at=now(),
+           message="Nouvelle version disponible : %s." % info["version"] if available
+           else "Le cadre est à jour.")
+    return info, available
+
+
+def cmd_check():
+    info, available = check()
+    return {"version": current_version(), "latest": info["version"], "available": available}
+
+
+def cmd_install(auto=False):
+    if auto and not auto_enabled():
+        return {"skipped": "mises à jour automatiques désactivées"}
+    info, available = check()
+    if not available:
+        return {"skipped": "à jour"}
+    if auto:
+        refused = (read_json(STATUS, {}) or {}).get("refused")
+        if not is_newer(info["version"], current_version()) or refused == info["version"]:
+            return {"skipped": "pas d'installation automatique de %s" % info["version"]}
+    return install(info)
+
+
+def cmd_rollback():
+    prev = link_target(PREVIOUS)
+    if not prev or not (valid_app(prev) or os.path.realpath(prev) == os.path.realpath(FACTORY_DIR)):
+        raise UpdateError("aucune version précédente")
+    cur_dir, cur_ver = active_dir(), current_version()
+    switch_to(prev)
+    set_link(PREVIOUS, cur_dir)
+    restart_services()
+    v = current_version()
+    latest = (read_json(STATUS, {}) or {}).get("latest")
+    # ne pas réinstaller cette nuit la version qu'on vient de quitter
+    return status(state="ok", version=v, refused=cur_ver, available=bool(latest) and latest != v,
+                  message="Retour à la version %s." % v)
+
+
+def cmd_boot():
+    """Au démarrage : installation interrompue (coupure, plantage) → version d'avant."""
+    p = read_json(PENDING)
+    if p is None:
+        if os.path.lexists(CURRENT) and not valid_app(link_target(CURRENT)):
+            set_link(CURRENT, None)  # lien cassé : version d'origine
+        return {}
+    switch_to(p.get("from"))
+    try:
+        os.unlink(PENDING)
+    except FileNotFoundError:
+        pass
+    v = current_version()
+    return status(state="error", version=v, refused=p.get("version"),
+                  message="La mise à jour vers %s a été interrompue : retour à la version %s."
+                  % (p.get("version"), v))
+
+
+def main(argv):
+    cmd = argv[1] if len(argv) > 1 else "check"
+    cmds = {"check": cmd_check, "auto": lambda: cmd_install(auto=True), "install": cmd_install,
+            "rollback": cmd_rollback, "boot": cmd_boot}
+    if cmd not in cmds:
+        print(__doc__)
+        return 2
+    os.makedirs(APP_DIR, exist_ok=True)
+    with open(LOCK, "w") as lk:
+        try:
+            fcntl.flock(lk, fcntl.LOCK_EX | (fcntl.LOCK_NB if cmd != "boot" else 0))
+        except BlockingIOError:
+            print("une mise à jour est déjà en cours", file=sys.stderr)
+            return 1
+        try:
+            res = cmds[cmd]()
+        except UpdateError as e:
+            kw = {"state": "error", "message": "Échec : %s." % e.args[0]}
+            if len(e.args) > 1:
+                kw["refused"] = e.args[1]
+            status(**kw)
+            print(kw["message"], file=sys.stderr)
+            return 1
+    print(json.dumps(res, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

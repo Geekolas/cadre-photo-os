@@ -1,0 +1,11 @@
+[Unit]
+Description=Cadre photo : recherche de mise à jour chaque nuit
+
+[Timer]
+OnCalendar=*-*-* 03:30
+RandomizedDelaySec=1h
+Persistent=true
+Unit=cadre-update@auto.service
+
+[Install]
+WantedBy=timers.target

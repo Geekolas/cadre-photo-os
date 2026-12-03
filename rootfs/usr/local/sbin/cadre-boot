@@ -64,6 +64,9 @@ if [ ! -e "$STATE/.partition-agrandie" ] && mountpoint -q "$DATA"; then
 fi
 mkdir -p "$DATA/photos/Général"
 
+# --- mise à jour de l'appli interrompue (coupure de courant) : retour à la version d'avant
+/usr/local/sbin/cadre-update boot >/dev/null || log "vérification de la mise à jour impossible"
+
 # --- réinitialisation d'usine : fichier "reset" (ou reset.txt) sur la partition boot
 for f in "$BOOT/reset" "$BOOT/reset.txt"; do
   if [ -e "$f" ]; then

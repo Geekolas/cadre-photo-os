@@ -8,6 +8,23 @@
   {% if screen.width %}<br>Écran : {{ screen.width }}×{{ screen.height }} ({{ screen.backend }}){% endif %}</p>
 </section>
 
+<section class="card" id="maj">
+  <h2>Mises à jour</h2>
+  <p>Version installée : <b id="maj-version">{{ maj.version }}</b></p>
+  <p id="maj-msg" class="{{ 'err' if maj.state == 'error' else ('flash' if maj.busy or maj.available else 'muted') }}">
+    {%- if maj.busy or maj.state == 'error' %}{{ maj.message }}
+    {%- elif maj.available %}Nouvelle version disponible : <b>{{ maj.latest }}</b>
+    {%- elif maj.checked_at %}Le cadre est à jour (vérifié le {{ maj.checked_at }}).
+    {%- else %}Pas encore vérifié.{% endif %}</p>
+  <span class="row">
+    <button id="maj-check" onclick="majCheck()" {{ 'disabled' if maj.busy }}>Rechercher une mise à jour</button>
+    <button id="maj-install" class="primary" onclick="majInstall()" {{ 'hidden' if not maj.available }} {{ 'disabled' if maj.busy }}>Mettre à jour{{ ' vers ' ~ maj.latest if maj.latest }}</button>
+  </span>
+  <label class="small"><input type="checkbox" id="maj-auto" {{ 'checked' if auto_update }} onchange="majAuto(this.checked)"> Installer automatiquement les nouvelles versions (la nuit, vers 3 h 30)</label>
+  <p class="muted small">Seul le programme du cadre est remplacé : photos, comptes, Wi-Fi et réglages sont conservés. Si la nouvelle version ne démarre pas, le cadre revient tout seul à la précédente.</p>
+  {% if maj.previous %}<p class="small"><button onclick="majRollback()" {{ 'disabled' if maj.busy }}>Revenir à la version {{ maj.previous }}</button></p>{% endif %}
+</section>
+
 <section class="card">
   <h2>Wi-Fi</h2>
   {% if ap_mode %}<p class="flash">Le cadre est en mode configuration. Choisissez votre réseau : le cadre va s'y connecter et votre téléphone sera déconnecté. Reconnectez-vous ensuite à votre Wi-Fi habituel et ouvrez l'adresse affichée sur l'écran du cadre.</p>{% endif %}
@@ -53,6 +70,48 @@ async function wifi() {
 }
 async function hname() { const j = await api("/api/system", {action: "hostname", name: document.getElementById("hname").value}); alert("Nouveau nom : " + j.name + ".local"); }
 async function tz() { await api("/api/system", {action: "timezone", tz: document.getElementById("tz").value}); alert("Fuseau horaire appliqué."); }
+function majShow(j) {
+  const msg = document.getElementById("maj-msg"), inst = document.getElementById("maj-install");
+  document.getElementById("maj-version").textContent = j.version;
+  if (j.busy || j.state === "error") msg.textContent = j.message;
+  else if (j.available) { msg.textContent = "Nouvelle version disponible : " + j.latest; }
+  else msg.textContent = j.checked_at ? "Le cadre est à jour (vérifié le " + j.checked_at + ")." : "Pas encore vérifié.";
+  msg.className = j.state === "error" ? "err" : (j.busy || j.available ? "flash" : "muted");
+  inst.hidden = !j.available;
+  if (j.latest) inst.textContent = "Mettre à jour vers " + j.latest;
+  document.querySelectorAll("#maj button").forEach(b => b.disabled = !!j.busy);
+}
+async function majCheck() {
+  document.getElementById("maj-msg").textContent = "Recherche d'une mise à jour…";
+  majShow(await api("/api/maj", {action: "check"}));
+}
+// pendant l'installation, l'interface redémarre : on attend qu'elle revienne
+async function majFollow(before) {
+  for (let i = 0; i < 100; i++) {
+    await new Promise(r => setTimeout(r, 3000));
+    try {
+      const j = await (await fetch("/api/maj")).json();
+      majShow(j);
+      if (!j.busy && (j.state === "error" || j.version !== before || i > 5)) { if (j.state !== "error") location.reload(); return; }
+    } catch (e) { document.getElementById("maj-msg").textContent = "Redémarrage du cadre…"; }
+  }
+}
+async function majInstall() {
+  if (!confirm("Installer la nouvelle version ? Le diaporama s'interrompt quelques secondes. Les photos et les réglages sont conservés.")) return;
+  const before = document.getElementById("maj-version").textContent;
+  await api("/api/maj", {action: "install"});
+  majShow({version: before, busy: true, message: "Installation en cours…"});
+  majFollow(before);
+}
+async function majRollback() {
+  if (!confirm("Revenir à la version précédente ?")) return;
+  const before = document.getElementById("maj-version").textContent;
+  await api("/api/maj", {action: "rollback"});
+  majShow({version: before, busy: true, message: "Retour à la version précédente…"});
+  majFollow(before);
+}
+async function majAuto(on) { await api("/api/maj", {action: "auto", on}); }
+{% if maj.busy %}majFollow("{{ maj.version }}");{% endif %}
 async function sys(a) { if (confirm(a === "reboot" ? "Redémarrer le cadre ?" : "Éteindre le cadre ? Il faudra le débrancher puis le rebrancher pour le rallumer.")) { await api("/api/system", {action: a}); alert("C'est parti."); } }
 </script>
 {% endblock %}

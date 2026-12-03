@@ -3,6 +3,7 @@
 # À lancer en root sur Linux (arm64 natif, ou x86_64 avec qemu-user-static + binfmt).
 #   sudo ./build/build-image.sh [version]
 # Résultat : deploy/cadre-photo-os-<version>.img.xz (+ .sha256)
+#           deploy/cadre-app-<version>.tar.gz (+ .sha256) : paquet de mise à jour par internet
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT_DIR="$PWD"
@@ -124,4 +125,7 @@ echo "== Compression"
 xz -T0 -6 -f -c "$IMG" > "$OUT/$NAME.img.xz"
 (cd "$OUT" && sha256sum "$NAME.img.xz" > "$NAME.img.xz.sha256")
 rm -f "$IMG"
+
+echo "== Paquet de mise à jour de l'appli"
+"$ROOT_DIR/build/build-app.sh" "$VERSION"
 ls -lh "$OUT"

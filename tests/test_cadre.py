@@ -419,6 +419,145 @@ def test_wifi_multi():
     print("ok plusieurs wifi")
 
 
+def _load_updater():
+    import importlib.machinery
+    import importlib.util
+    path = os.path.join(ROOT, "rootfs/usr/local/sbin/cadre-update")
+    loader = importlib.machinery.SourceFileLoader("cadre_update", path)
+    spec = importlib.util.spec_from_loader("cadre_update", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+def test_update():
+    # mise à jour par internet : paquet construit par la CI, release GitHub simulée (file://)
+    d = os.path.join(TMP, "maj")
+    factory = os.path.join(d, "opt-cadre")
+    shutil.copytree(os.path.join(ROOT, "rootfs/opt/cadre"), factory)
+    open(os.path.join(factory, "VERSION"), "w").write("v2026.12.02\n")
+    out = os.path.join(d, "deploy")
+    subprocess.run([os.path.join(ROOT, "build/build-app.sh"), "v2026.12.10", out], check=True,
+                   stdout=subprocess.DEVNULL)
+    pkg = os.path.join(out, "cadre-app-v2026.12.10.tar.gz")
+    api = os.path.join(d, "latest.json")
+
+    def publish(tag, pkg_path):
+        name = os.path.basename(pkg_path)
+        json.dump({"tag_name": tag, "html_url": "x", "assets": [
+            {"name": "cadre-photo-os-%s.img.xz" % tag, "browser_download_url": "file:///nulle-part"},
+            {"name": name, "browser_download_url": "file://" + pkg_path},
+            {"name": name + ".sha256", "browser_download_url": "file://" + pkg_path + ".sha256"},
+        ]}, open(api, "w"))
+    publish("v2026.12.10", pkg)
+
+    os.environ.update(CADRE_APP_DIR=cc.APP_UPDATE_DIR, CADRE_FACTORY_DIR=factory,
+                      CADRE_UPDATE_API="file://" + api)
+    upd = _load_updater()
+    restarts = []
+    health = {"ok": True}
+    upd.restart_services = lambda: restarts.append(1)
+    upd.is_active = lambda unit: True
+    upd.healthy = lambda need: health["ok"]
+
+    assert upd.is_newer("v2026.12.10", "v2026.12.02") and not upd.is_newer("v2026.12.02", "v2026.12.10")
+    assert not upd.is_newer("v2026.12.10", "20261202-1042-318b4b7")  # image de test : pas en auto
+    assert upd.current_version() == "v2026.12.02"
+    assert upd.cmd_check() == {"version": "v2026.12.02", "latest": "v2026.12.10", "available": True}
+
+    # réglage « automatique » désactivé : rien la nuit
+    s = cc.load_settings()
+    s["auto_update"] = False
+    cc.save_settings(s)
+    assert "skipped" in upd.cmd_install(auto=True)
+    s["auto_update"] = True
+    cc.save_settings(s)
+
+    # installation : seul le dossier de l'appli change, les photos restent
+    photo = os.path.join(cc.PHOTOS_DIR, cc.DEFAULT_ALBUM, "garder.jpg")
+    open(photo, "wb").write(jpeg(50, 50, (1, 2, 3)).read())
+    r = upd.cmd_install(auto=True)
+    assert r["state"] == "ok" and restarts, r
+    assert upd.current_version() == "v2026.12.10"
+    assert os.path.realpath(upd.active_dir()) == os.path.realpath(
+        os.path.join(cc.APP_UPDATE_DIR, "versions", "v2026.12.10"))
+    assert os.path.isfile(os.path.join(upd.active_dir(), "web/templates/systeme.html"))
+    assert not os.path.exists(upd.PENDING) and os.path.exists(photo)
+    assert upd.cmd_check()["available"] is False
+    assert "skipped" in upd.cmd_install(auto=True)
+    # le lanceur des services choisit bien la version installée
+    assert "/data/app/current" in open(os.path.join(ROOT, "rootfs/usr/local/sbin/cadre-app")).read()
+
+    # page Système
+    import app as webapp
+    c = webapp.app.test_client()
+    assert c.post("/connexion", data={"name": "admin", "p": "ancien1"}).status_code == 302
+    c.get("/systeme")
+    with c.session_transaction() as sess:
+        tok = sess["csrf"]
+    j = c.get("/api/maj").get_json()
+    assert j["previous"] == "v2026.12.02" and j["available"] is False, j
+    html = c.get("/systeme").get_data(as_text=True)
+    assert "Mises à jour" in html and "Revenir à la version v2026.12.02" in html
+    r = c.post("/api/maj", json={"action": "auto", "on": False}, headers={"X-Csrf": tok})
+    assert r.status_code == 200 and cc.load_settings()["auto_update"] is False
+    assert c.post("/api/maj", json={"action": "auto", "on": True}).status_code == 403  # CSRF
+    c.post("/api/maj", json={"action": "auto", "on": True}, headers={"X-Csrf": tok})
+
+    # retour à la version précédente (celle de l'image), et pas de réinstallation automatique
+    r = upd.cmd_rollback()
+    assert upd.current_version() == "v2026.12.02" and not os.path.lexists(upd.CURRENT)
+    assert "skipped" in upd.cmd_install(auto=True)
+    assert c.get("/api/maj").get_json()["available"] is True
+
+    # nouvelle version qui ne démarre pas : retour automatique à l'ancienne
+    subprocess.run([os.path.join(ROOT, "build/build-app.sh"), "v2026.12.11", out], check=True,
+                   stdout=subprocess.DEVNULL)
+    publish("v2026.12.11", os.path.join(out, "cadre-app-v2026.12.11.tar.gz"))
+    health["ok"] = False
+    assert upd.main(["cadre-update", "auto"]) == 1
+    st = cc.read_json(upd.STATUS)
+    assert st["state"] == "error" and st["refused"] == "v2026.12.11", st
+    assert upd.current_version() == "v2026.12.02" and not os.path.exists(upd.PENDING)
+    assert not os.path.exists(os.path.join(upd.VERSIONS, "v2026.12.11"))
+    health["ok"] = True
+    assert upd.main(["cadre-update", "install"]) == 0  # à la main : on peut réessayer
+    assert upd.current_version() == "v2026.12.11"
+    # anciennes versions supprimées : seules la version en cours et la précédente restent
+    assert os.listdir(upd.VERSIONS) == ["v2026.12.11"], os.listdir(upd.VERSIONS)
+
+    # paquet abîmé : refusé, rien ne change
+    bad = os.path.join(d, "cadre-app-v2026.12.20.tar.gz")
+    shutil.copy(os.path.join(out, "cadre-app-v2026.12.10.tar.gz"), bad)
+    open(bad + ".sha256", "w").write("0" * 64 + "  abime.tar.gz\n")
+    publish("v2026.12.20", bad)
+    assert upd.main(["cadre-update", "install"]) == 1
+    assert "empreinte" in cc.read_json(upd.STATUS)["message"]
+    assert upd.current_version() == "v2026.12.11"
+
+    # paquet piégé (chemin hors du dossier) : refusé
+    import tarfile
+    evil = os.path.join(d, "piege.tar.gz")
+    with tarfile.open(evil, "w:gz") as t:
+        t.add(os.path.join(factory, "VERSION"), arcname="../../piege")
+    try:
+        upd.safe_extract(evil, os.path.join(d, "x"))
+        raise AssertionError("paquet piégé accepté")
+    except upd.UpdateError:
+        pass
+
+    # release sans paquet (anciennes versions) : pas de mise à jour proposée
+    json.dump({"tag_name": "v2026.12.30", "assets": []}, open(api, "w"))
+    assert upd.cmd_check()["available"] is False
+
+    # coupure de courant pendant l'essai : au démarrage, retour à la version d'avant
+    cc.write_json(upd.PENDING, {"from": factory, "to": upd.active_dir(), "version": "v2026.12.11"})
+    upd.cmd_boot()
+    assert upd.current_version() == "v2026.12.02" and not os.path.exists(upd.PENDING)
+    assert "interrompue" in cc.read_json(upd.STATUS)["message"]
+    print("ok mises à jour")
+
+
 if __name__ == "__main__":
     try:
         test_boot_conf()
@@ -430,6 +569,7 @@ if __name__ == "__main__":
         test_web()
         test_users()
         test_invite()
+        test_update()
     finally:
         shutil.rmtree(TMP, ignore_errors=True)
     print("TOUS LES TESTS PASSENT")
