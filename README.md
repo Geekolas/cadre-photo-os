@@ -52,11 +52,12 @@ L'écran affiche ensuite un accueil avec l'adresse du cadre, par exemple `http:/
 
 Ouvrez l'adresse affichée depuis un appareil connecté au même réseau. À la première visite, créez le compte administrateur (un nom et un mot de passe). Ensuite :
 
-- **Photos** : créer des albums, envoyer des photos (sélection multiple, glisser-déposer), supprimer, déplacer, et piloter la photo en cours (précédente, pause, suivante, masquer). Une photo masquée ne passe plus sur le cadre mais reste conservée : la page « Photos masquées » (lien sous les albums) permet de la réafficher ou de la supprimer définitivement.
+- **Photos** : créer des albums, envoyer des photos (sélection multiple, glisser-déposer), supprimer, déplacer, ouvrir une photo en grand et l'**afficher tout de suite sur le cadre**, et piloter la photo en cours (précédente, pause, suivante, masquer). Une photo masquée ne passe plus sur le cadre mais reste conservée : la page « Photos masquées » (lien sous les albums) permet de la réafficher ou de la supprimer définitivement.
 - **Affichage** : durée par photo, ordre, fondu, cadrage, fond flou, rotation, deux photos à la fois (2 portraits côte à côte, ou 2 paysages l'un au-dessus de l'autre sur un écran en hauteur), albums diffusés, heure à l'écran, mise en veille la nuit, mode événement.
-- **Système** : Wi-Fi, nom, fuseau horaire, mises à jour, redémarrer, éteindre.
+- **Système** : Wi-Fi, nom, fuseau horaire, mises à jour, réception par Telegram et e-mail, redémarrer, éteindre.
+- **Recevoir des photos par Telegram ou e-mail** (Système) : la famille envoie ses photos depuis son téléphone, même hors de la maison, sans port à ouvrir sur la box. **Telegram** : créez un bot avec @BotFather, collez son code dans Système, envoyez le lien `t.me/…` à la famille ; chaque personne appuie sur Démarrer et vous l'acceptez dans Système. **E-mail** : une adresse dédiée (Gmail avec mot de passe d'application, ou autre IMAP), relevée toutes les 3 minutes ; seuls les expéditeurs de la liste sont acceptés. Le texte de la photo ou l'objet du mail devient la légende. Pas à pas : [mode d'emploi, étape 9](docs/INSTALLATION.md#étape-9-facultative--recevoir-des-photos-par-telegram-ou-par-e-mail).
 - **Comptes** : un compte par membre de la famille. Un **membre** ajoute des photos et peut supprimer ou déplacer celles qu'il a ajoutées ; il ne voit ni l'affichage ni le système. Un **administrateur** a tous les droits. Chaque vignette indique qui a ajouté la photo.
-- **QR code invité** (Affichage → « QR code dans un coin de l'écran ») : un QR code s'affiche dans le coin choisi des photos. En mode **Standard** il ouvre la page de connexion du cadre (adresse IP). En mode **Invité** il connecte sans compte : l'invité peut ajouter des photos et supprimer les siennes, rien d'autre. Repasser sur « Aucun » ou « Standard » coupe aussitôt l'accès des invités, et le réactiver crée un nouveau QR code (bouton « Nouveau QR code invité » pour le changer sans couper).
+- **QR code invité** (Affichage → « QR code dans un coin de l'écran ») : un QR code s'affiche dans le coin choisi des photos, en petit, moyen ou grand. En mode **Standard** il ouvre la page de connexion du cadre (adresse IP). En mode **Invité** il connecte sans compte : l'invité peut ajouter des photos et supprimer les siennes, rien d'autre. Repasser sur « Aucun » ou « Standard » coupe aussitôt l'accès des invités, et le réactiver crée un nouveau QR code (bouton « Nouveau QR code invité » pour le changer sans couper).
 
 Une photo ajoutée apparaît dans le diaporama en quelques secondes.
 
@@ -106,7 +107,7 @@ sudo ./build/build-image.sh 0.1.0
 
 L'Action GitHub `.github/workflows/build.yml` fait la même chose à chaque push et publie une pré-version `test-AAAAMMJJ-HHMM-commit`. Pour publier une vraie release : onglet **Actions**, « Construire l'image », **Run workflow** sur `main` avec un numéro de version (par exemple `v2026.12.01`), ou pousser un tag `v*`.
 
-Tests hors matériel : `python3 tests/test_cadre.py`.
+Tests hors matériel : `python3 tests/test_cadre.py` et `python3 tests/test_recevoir.py` (Telegram et e-mail, avec de faux serveurs).
 
 ## État et limites (version de test)
 
