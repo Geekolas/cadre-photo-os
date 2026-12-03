@@ -21,8 +21,8 @@ jobs:
   tests:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
       - run: pip install flask pillow qrcode numpy
@@ -36,7 +36,7 @@ jobs:
     runs-on: ${{ github.event.repository.private && 'ubuntu-latest' || 'ubuntu-24.04-arm' }}
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Outils
         run: |
           sudo apt-get update
@@ -44,7 +44,7 @@ jobs:
       # runner x86 : émulation arm64 (qemu statique, drapeau F : fonctionne dans le chroot)
       - name: Émulation arm64
         if: runner.arch != 'ARM64'
-        uses: docker/setup-qemu-action@v3
+        uses: docker/setup-qemu-action@v4
         with:
           platforms: arm64
       - name: Vérification binfmt
@@ -63,7 +63,7 @@ jobs:
           echo "version=$V" >> "$GITHUB_OUTPUT"
       - name: Construction
         run: sudo ./build/build-image.sh "${{ steps.v.outputs.version }}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: cadre-photo-os-${{ steps.v.outputs.version }}
           path: deploy/*
