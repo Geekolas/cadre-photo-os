@@ -147,7 +147,11 @@ Dans l'onglet **Photos** :
 
 En haut de la page, **En ce moment** montre la photo affichée sur le cadre, avec les boutons précédente ⏮, pause ⏸ et suivante ⏭. Le bouton **Masquer** retire du diaporama une photo affichée par erreur.
 
-Pour **supprimer ou déplacer** des photos, touchez les vignettes pour les sélectionner, puis choisissez l'action :
+**Touchez une vignette** pour voir la photo en grand. Le bouton **Afficher sur le cadre** la montre tout de suite sur l'écran, et le diaporama reprend ensuite à partir d'elle.
+
+Une photo masquée n'est pas supprimée : le lien **🙈 photos masquées**, sous les albums, permet de la réafficher ou de la supprimer définitivement.
+
+Pour **supprimer, déplacer ou masquer** des photos, touchez le rond en haut à droite des vignettes pour les sélectionner, puis choisissez l'action :
 
 <img src="images/3-selection.jpg" width="300" alt="Sélection de photos">
 
@@ -167,20 +171,103 @@ L'onglet **Affichage** permet de choisir, avec un effet immédiat :
 - **deux photos à la fois** (option) : sur un écran en largeur (0° ou 180°), deux photos portrait côte à côte ; sur un écran en hauteur (90° ou 270°), deux photos paysage l'une au-dessus de l'autre. Les autres photos restent seules ;
 - les **albums diffusés** ;
 - l'**heure et la date** à l'écran ;
-- la **mise en veille la nuit**, par exemple écran éteint de 23 h à 7 h.
+- la **mise en veille la nuit**, par exemple écran éteint de 23 h à 7 h ;
+- le **mode événement**, qui montre en priorité les photos qui viennent d'arriver ;
+- un **QR code dans un coin de l'écran**, avec le coin et la taille de votre choix (voir « Au quotidien »).
 
 <img src="images/4-affichage.jpg" width="300" alt="Onglet Affichage">
 
-L'onglet **Système** permet de changer de Wi-Fi, de renommer le cadre, de redémarrer ou d'éteindre le cadre. Les mots de passe se changent dans l'onglet **Comptes**.
+L'onglet **Système** permet de changer de Wi-Fi, de renommer le cadre, de gérer les mises à jour, de recevoir des photos par Telegram ou par e-mail (étape 9), de redémarrer ou d'éteindre le cadre. Les mots de passe se changent dans l'onglet **Comptes**.
+
+---
+
+## Étape 9 (facultative) : recevoir des photos par Telegram ou par e-mail
+
+La famille peut envoyer des photos au cadre **depuis son téléphone, même loin de chez vous**, sans se connecter à la page du cadre. Les photos arrivent directement sur l'écran. Seules les personnes que vous acceptez peuvent en envoyer, et il n'y a rien à régler sur votre box.
+
+Vous pouvez activer Telegram, l'e-mail, ou les deux. Tout se passe dans **Système**, carte **Recevoir des photos par Telegram et e-mail**. Commencez par y choisir :
+
+- l'**album** où ranger les photos reçues (créez-le d'abord dans **Photos** si besoin, par exemple « Reçues ») ;
+- si chaque photo qui arrive doit **s'afficher tout de suite** sur le cadre (coché par défaut).
+
+Appuyez sur **Enregistrer**.
+
+### Telegram : le plus rapide (quelques secondes)
+
+Il faut l'application **Telegram** sur votre téléphone (gratuite). Vous allez créer un « bot » : un contact Telegram qui appartient à votre cadre, et à qui la famille envoie ses photos.
+
+**Créer le bot (une seule fois, 2 minutes)**
+
+1. Dans Telegram, cherchez **@BotFather** (avec la coche bleue officielle) et ouvrez la conversation, ou ouvrez le lien <https://t.me/BotFather>.
+2. Appuyez sur **Démarrer**, puis envoyez le message **`/newbot`**.
+3. BotFather demande un **nom** : c'est celui que verra la famille, par exemple `Cadre de Mamie`.
+4. Il demande ensuite un **identifiant**, qui doit finir par `bot` et ne pas être déjà pris, par exemple `cadre_mamie_dupont_bot`.
+5. BotFather répond par un message qui contient le **code du bot** (*token*), de la forme `123456789:AAH…` (une quarantaine de caractères). Appuyez longuement dessus pour le copier.
+   ⚠️ Ce code est secret : quiconque l'a peut piloter votre bot. Ne le partagez pas.
+
+**Relier le bot au cadre**
+
+6. Sur la page du cadre, ouvrez **Système**. Dans la partie **📨 Telegram**, collez le code dans le champ **Code du bot** et appuyez sur **Activer**.
+7. Le cadre vérifie le code auprès de Telegram et affiche le nom du bot, par exemple **@cadre_mamie_dupont_bot**, avec son lien **t.me/cadre_mamie_dupont_bot**.
+
+**Autoriser la famille**
+
+8. Envoyez ce lien `t.me/…` à chaque personne (SMS, WhatsApp, e-mail…). Faites-le aussi pour vous-même.
+9. La personne ouvre le lien et appuie sur **Démarrer**. Le bot lui répond que sa demande est transmise.
+10. Dans **Système**, la demande apparaît sous **Demandes en attente**, avec son nom. Si cette personne a un compte sur le cadre, choisissez-le dans la liste : elle pourra ensuite gérer ses photos depuis la page du cadre. Appuyez sur **Accepter**. Le bot la prévient que c'est bon.
+    *La demande n'apparaît pas ? Rechargez la page.*
+
+**Envoyer des photos**
+
+- La personne envoie une ou plusieurs photos au bot, comme à n'importe quel contact. Le bot répond « 📷 Merci, c'est sur le cadre ! ».
+- Le texte écrit avec la photo devient sa **légende**. Pour la voir sur l'écran, cochez **Afficher la légende** dans **Affichage**.
+- Pour garder la qualité d'origine, on peut envoyer la photo « en tant que fichier » (trombone, puis **Fichier**). Les photos d'iPhone (HEIC) sont acceptées.
+- Les vidéos et les autocollants ne sont pas affichés.
+
+Pour retirer quelqu'un, appuyez sur **Retirer** à côté de son nom : ses photos déjà reçues restent sur le cadre. **Désactiver Telegram** arrête la réception en gardant la liste des personnes.
+
+### E-mail (Gmail) : le plus simple pour ceux qui n'ont pas Telegram
+
+Il suffit d'envoyer un e-mail normal, avec les photos en pièce jointe, à l'adresse du cadre. Le cadre relève sa boîte **toutes les 3 minutes**.
+
+**Créer une adresse Gmail pour le cadre (une seule fois, 10 minutes)**
+
+Utilisez une adresse **réservée au cadre** plutôt que la vôtre : le cadre y lit tous les messages qui arrivent.
+
+1. Créez un compte Google sur <https://accounts.google.com/signup>, par exemple `cadre.famille.dupont@gmail.com`. Notez son mot de passe.
+2. Connectez-vous avec ce compte, puis ouvrez <https://myaccount.google.com/security>. Activez la **Validation en deux étapes**, avec votre numéro de téléphone. Google l'exige pour l'étape suivante.
+3. Ouvrez <https://myaccount.google.com/apppasswords> (ou cherchez « Mots de passe des applications » dans la barre de recherche du compte Google). Tapez un nom, par exemple `Cadre photo`, puis appuyez sur **Créer**.
+4. Google affiche un **mot de passe d'application** de 16 lettres, par exemple `abcd efgh ijkl mnop`. Copiez-le : il ne sera plus affiché ensuite. C'est ce mot de passe-là qu'il faut donner au cadre, **pas** celui du compte Google.
+
+**Relier la boîte au cadre**
+
+5. Sur la page du cadre, ouvrez **Système**. Dans la partie **✉️ E-mail**, ouvrez **Configurer une boîte mail pour le cadre**.
+6. Tapez l'adresse Gmail du cadre, collez le mot de passe d'application (les espaces ne gênent pas) et laissez **Serveur IMAP** vide.
+7. Appuyez sur **Enregistrer et tester**. Le cadre se connecte à la boîte : si Google refuse, un message explique quoi vérifier.
+
+**Choisir qui peut envoyer**
+
+8. Sous **Ajouter un expéditeur**, tapez l'adresse e-mail de chaque personne de la famille (celle d'où elle enverra ses photos), son nom, et éventuellement son compte sur le cadre. Appuyez sur **Ajouter**.
+9. Les e-mails des autres adresses sont ignorés (publicités, inconnus). Ils apparaissent sous **E-mails ignorés récemment** : si c'était en fait un proche qui écrit depuis une autre adresse, appuyez sur **Accepter**, et ses prochains e-mails seront pris en compte.
+
+**Envoyer des photos**
+
+- Un e-mail normal à l'adresse du cadre, avec une ou plusieurs photos **en pièce jointe**. Les photos collées dans le texte et celles envoyées avec le bouton Partager du téléphone marchent aussi.
+- L'**objet** de l'e-mail devient la légende des photos (les « Fwd: », « TR: »… sont retirés). Le texte du message est ignoré.
+- Les photos arrivent sur le cadre **en 3 minutes au plus**. Le bouton **Relever maintenant** lance une relève tout de suite.
+- Les petites images (logos, signatures) sont ignorées.
+
+> **Autre messagerie que Gmail** : ça marche avec la plupart des adresses (Outlook, Orange, Free, SFR, La Poste, Yahoo, iCloud…). Le cadre trouve tout seul le serveur pour ces messageries ; pour les autres, indiquez le **serveur IMAP** donné par votre fournisseur. Beaucoup demandent aussi un mot de passe d'application.
 
 ---
 
 ## Au quotidien
 
+- **Mises à jour** : le cadre installe tout seul les nouvelles versions, chaque nuit à 3 h 30 (heure réglable dans **Système → Mises à jour**). Vos photos, comptes, Wi-Fi et réglages sont conservés. Le bouton **Mettre à jour maintenant** installe tout de suite la dernière version.
 - **Débrancher le cadre** : vos photos ne risquent rien. Pour plus de sécurité, utilisez quand même **Système**, puis **Éteindre**, et attendez 20 secondes avant de débrancher.
 - **Rallumer** : rebranchez simplement l'alimentation.
 - **Déménager le cadre ou changer de box** : si le cadre ne trouve plus son Wi-Fi, il ouvre de lui-même le réseau « Cadre-Photo-Setup » au bout d'une minute environ. Les photos continuent de défiler, avec en haut à gauche un encart « Wi-Fi perdu » et son QR code : scannez-le, la page du cadre s'ouvre, connectez-vous avec un compte administrateur et choisissez la nouvelle box. Vous pouvez aussi renseigner le nouveau Wi-Fi dans `cadre.txt` depuis un ordinateur : il est relu à chaque démarrage.
-- **Laisser des invités ajouter leurs photos** (fête, vacances) : dans **Affichage**, choisissez le QR code **Invité** puis **Enregistrer**. Un QR code apparaît dans un coin des photos : vos invités le scannent (connectés au même Wi-Fi que le cadre) et ajoutent leurs photos sans créer de compte. Après la fête, choisissez **Aucun** : leur accès est coupé. Le QR code **Standard** mène simplement à la page de connexion.
+- **Laisser des invités ajouter leurs photos** (fête, vacances) : dans **Affichage**, choisissez le QR code **Invité** puis **Enregistrer**. Un QR code apparaît dans le coin des photos choisi, à la taille choisie (petit, moyen ou grand) : vos invités le scannent (connectés au même Wi-Fi que le cadre) et ajoutent leurs photos sans créer de compte. Après la fête, choisissez **Aucun** : leur accès est coupé. Le QR code **Standard** mène simplement à la page de connexion.
 - **Offrir le cadre avec des photos** : ajoutez les photos chez vous, puis le destinataire configure son Wi-Fi avec « Cadre-Photo-Setup ».
 
 ---
@@ -195,6 +282,10 @@ L'onglet **Système** permet de changer de Wi-Fi, de renommer le cadre, de redé
 | L'adresse `http://cadre-xxxx.local` ne s'ouvre pas | Tapez plutôt l'adresse IP affichée à l'écran. Vérifiez que le téléphone est sur le même Wi-Fi que le cadre, et pas en 4G/5G. |
 | Un membre a oublié son mot de passe | Un administrateur ouvre **Comptes** et touche **Mot de passe** à côté de son nom. |
 | Mot de passe administrateur oublié | Éteignez le cadre, mettez la carte dans l'ordinateur et créez sur **bootfs** un fichier vide nommé `reset` (`reset.txt` marche aussi, par exemple avec le Bloc-notes). Au démarrage suivant, vous recréerez le compte administrateur, puis ceux de la famille. Les réglages d'affichage reviennent aux valeurs par défaut, mais vos photos sont conservées. |
+| Telegram : « Telegram refuse ce code » | Recopiez le code du bot en entier depuis le message de BotFather. Si vous l'avez régénéré (`/revoke`), collez le nouveau. |
+| Telegram : « Ce bot est déjà utilisé par un autre cadre » | Un même bot ne peut servir qu'à un seul cadre : créez un bot par cadre. |
+| E-mail : « Gmail refuse la connexion » | Utilisez un **mot de passe d'application** (étape 9), pas le mot de passe du compte Google. Vérifiez que la validation en deux étapes est toujours active. |
+| Un e-mail envoyé n'arrive pas sur le cadre | Vérifiez que l'adresse de l'expéditeur est dans la liste (sinon elle apparaît sous « E-mails ignorés récemment »), et que l'e-mail n'est pas parti dans les spams de la boîte du cadre. |
 | Une photo n'apparaît pas | Le format n'est peut-être pas reconnu : un message s'affiche alors sous la barre d'envoi. Les photos que le cadre n'arrive pas à afficher sont listées dans **Système**. |
 
 > **Réinitialisation complète** (photos comprises) : même manipulation que pour le mot de passe oublié, mais écrivez le mot `photos` dans le fichier `reset`.
