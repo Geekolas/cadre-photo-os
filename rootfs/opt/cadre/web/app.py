@@ -177,6 +177,27 @@ def can_edit(me, album, name, o=None):
     return me["admin"] or (o if o is not None else owners()).get(album + "/" + name) == me["key"]
 
 
+def guest_albums(s=None):
+    """Albums ouverts aux invités (QR sans compte) : tous, ou ceux choisis par
+    l'administrateur dans Affichage (éventuellement aucun)."""
+    s = cc.load_settings() if s is None else s
+    albums = cc.list_albums()
+    if s.get("guest_all", True):
+        return albums
+    allowed = set(s.get("guest_albums") or [])
+    return [a for a in albums if a in allowed]
+
+
+def visible_albums(me):
+    """Albums qu'un utilisateur peut voir : tous pour un compte, ceux ouverts aux
+    invités pour un invité."""
+    return guest_albums() if me and me["guest"] else cc.list_albums()
+
+
+def album_visible(me, album):
+    return not (me and me["guest"]) or album in guest_albums()
+
+
 @app.before_request
 def captive_portal():
     # en mode point d'accès, toute adresse inconnue renvoie vers le cadre :
@@ -289,14 +310,17 @@ def logout():
 @app.route("/")
 @login_required
 def index():
-    albums = cc.list_albums()
+    me = current_user()
+    albums = visible_albums(me)
     album = request.args.get("album") or (albums[0] if albums else cc.DEFAULT_ALBUM)
     if album not in albums:
         album = albums[0] if albums else cc.DEFAULT_ALBUM
-    photos = cc.list_photos(album)[::-1]  # plus récentes d'abord
+    if not albums and me["guest"]:
+        album = None  # aucun album ouvert aux invités
+    photos = cc.list_photos(album)[::-1] if album else []  # plus récentes d'abord
     s = cc.load_settings()
     counts = {a: len(cc.list_photos(a)) for a in albums}
-    o, me = owners(), current_user()
+    o = owners()
     users = load_users()
     by = {}
     for p in photos:
@@ -314,7 +338,10 @@ def _my_hidden(me, o=None):
     administrateur, celles qu'il a ajoutées pour un membre ou un invité."""
     o = owners() if o is None else o
     out = {}
+    visible = set(visible_albums(me))
     for a, names in cc.list_hidden().items():
+        if me["guest"] and a not in visible:
+            continue
         mine = [n for n in names if can_edit(me, a, n, o)]
         if mine:
             out[a] = mine
@@ -365,6 +392,8 @@ def reglages():
         s["qr_mode"] = mode
         s["qr_corner"] = f.get("qr_corner") if f.get("qr_corner") in ("tr", "tl", "br", "bl") else "tr"
         s["qr_size"] = f.get("qr_size") if f.get("qr_size") in ("s", "m", "l") else "m"
+        s["guest_all"] = f.get("guest_all", "1") != "0"
+        s["guest_albums"] = [a for a in f.getlist("guest_albums") if a in cc.list_albums()]
         for k in ("schedule_on", "schedule_off"):
             v = f.get(k, "")
             if len(v) == 5 and v[2] == ":":
@@ -688,8 +717,10 @@ def api_maj_action():
 # Photos
 # --------------------------------------------------------------------------
 def _album_or_404(album):
+    """Album existant et visible par l'utilisateur connecté (un invité ne voit que
+    les albums qui lui sont ouverts)."""
     album = cc.safe_name(album)
-    if not album or album not in cc.list_albums():
+    if not album or album not in cc.list_albums() or not album_visible(current_user(), album):
         abort(404)
     return album
 
@@ -722,7 +753,8 @@ def hidden_thumb(album, name):
     album = cc.safe_name(album)
     name = cc.safe_name(name, 200)
     src = os.path.join(cc.HIDDEN_DIR, album, name)
-    if not album or not os.path.isfile(src) or not can_edit(current_user(), album, name):
+    me = current_user()
+    if not album or not os.path.isfile(src) or not can_edit(me, album, name) or not album_visible(me, album):
         abort(404)
     tdir = os.path.join(cc.THUMBS_DIR, ".masquees", album)
     if not os.path.exists(os.path.join(tdir, name)):
@@ -867,9 +899,11 @@ def _notify_received(album, names):
 @login_required
 def api_upload():
     album = cc.safe_name(request.form.get("album", "")) or cc.DEFAULT_ALBUM
+    me = current_user()
+    if me["guest"] and album not in guest_albums():
+        return jsonify(error="album non ouvert aux invités"), 403
     os.makedirs(os.path.join(cc.PHOTOS_DIR, album), exist_ok=True)
     ok, errors = [], []
-    me = current_user()
     for fs in request.files.getlist("photos"):
         try:
             name = process_upload(fs, album)
@@ -892,6 +926,8 @@ def api_photos():
     action = d.get("action")
     target = cc.safe_name(d.get("target", ""))
     me = current_user()
+    if action == "move" and not album_visible(me, target):
+        return jsonify(error="album non ouvert aux invités"), 403
     o = owners()
     done = []
     for n in names:
@@ -944,7 +980,8 @@ def api_masquees():
         album = cc.safe_name((item or {}).get("album", ""))
         n = cc.safe_name((item or {}).get("name", ""), 200)
         src = os.path.join(cc.HIDDEN_DIR, album, n)
-        if not album or not n or not os.path.isfile(src) or not can_edit(me, album, n, o):
+        if not album or not n or not os.path.isfile(src) or not can_edit(me, album, n, o) \
+                or not album_visible(me, album):
             continue
         if action == "show":
             dst = os.path.join(cc.PHOTOS_DIR, album, n)
@@ -992,8 +1029,9 @@ def api_albums():
                 os.rename(tp, os.path.join(base, new))
         _update_owners(lambda o: _rename_prefix(o, name, new))
         s = cc.load_settings()
-        if name in (s.get("albums") or []):
-            s["albums"] = [new if a == name else a for a in s["albums"]]
+        if name in (s.get("albums") or []) + (s.get("guest_albums") or []):
+            for k in ("albums", "guest_albums"):
+                s[k] = [new if a == name else a for a in s.get(k) or []]
             cc.save_settings(s)
         name = new
     elif action == "delete":
@@ -1002,6 +1040,10 @@ def api_albums():
             for base in (cc.THUMBS_DIR, cc.HIDDEN_DIR, os.path.join(cc.THUMBS_DIR, ".masquees")):
                 shutil.rmtree(os.path.join(base, name), ignore_errors=True)
             _update_owners(lambda o: _rename_prefix(o, name, None))
+        s = cc.load_settings()
+        if name in (s.get("guest_albums") or []):  # un album recréé plus tard reste fermé
+            s["guest_albums"] = [a for a in s["guest_albums"] if a != name]
+            cc.save_settings(s)
         if not cc.list_albums():
             os.makedirs(os.path.join(cc.PHOTOS_DIR, cc.DEFAULT_ALBUM), exist_ok=True)
     else:
@@ -1030,7 +1072,17 @@ def _poke(cmd="reload"):
 @app.route("/api/now")
 @login_required
 def api_now():
-    return jsonify(cc.read_json(cc.CURRENT_FILE, {}) or {})
+    cur = cc.read_json(cc.CURRENT_FILE, {}) or {}
+    me = current_user()
+    if me["guest"]:
+        # un invité ne voit pas les photos des albums qui ne lui sont pas ouverts
+        for a, p in (("album", "photo"), ("album2", "photo2")):
+            if cur.get(a) and not album_visible(me, cur[a]):
+                cur[a] = cur[p] = None
+                cur["private"] = True
+        if not cur.get("photo") and cur.get("photo2"):
+            cur["album"], cur["photo"], cur["album2"], cur["photo2"] = cur["album2"], cur["photo2"], None, None
+    return jsonify(cur)
 
 
 @app.route("/api/control", methods=["POST"])

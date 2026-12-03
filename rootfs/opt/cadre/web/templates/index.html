@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block body %}
-{% if me.guest %}<p class="flash">Bienvenue ! Vous pouvez ajouter vos photos au cadre, et supprimer celles que vous avez ajoutées.</p>{% endif %}
+{% if me.guest %}<p class="flash">{% if albums %}Bienvenue ! Vous pouvez ajouter vos photos au cadre, et supprimer celles que vous avez ajoutées.{% else %}Bienvenue ! Aucun album n'est ouvert aux invités pour l'instant : demandez au propriétaire du cadre.{% endif %}</p>{% endif %}
 <section class="card now" id="now">
   <img id="now-img" alt="" onclick="openNow()" title="Voir la photo affichée">
   <div>
@@ -32,6 +32,7 @@
   {% if nb_masquees %}<p class="small"><a href="/masquees">🙈 {{ nb_masquees }} photo{{ 's' if nb_masquees > 1 }} masquée{{ 's' if nb_masquees > 1 }} : voir et réafficher</a></p>{% endif %}
 </section>
 
+{% if album %}
 <section class="card">
   <label class="drop" id="drop">
     <input type="file" id="files" accept="image/*,.heic,.heif" multiple hidden>
@@ -65,6 +66,7 @@
     {% endfor %}
   </div>
 </section>
+{% endif %}
 
 <div id="viewer" class="viewer" hidden role="dialog" aria-modal="true" aria-label="Photo">
   <div class="vbar">
@@ -97,7 +99,9 @@ async function refreshNow() {
       document.getElementById("now-txt").textContent = j.album + " · " + j.count + " photos en diffusion" + (j.paused ? " · en pause" : "");
     } else {
       img.hidden = true;
-      document.getElementById("now-txt").textContent = "Aucune photo diffusée (écran d'accueil).";
+      document.getElementById("now-txt").textContent = j.private
+        ? "Une photo d'un autre album est à l'écran" + (j.paused ? " · en pause" : "") + "."
+        : "Aucune photo diffusée (écran d'accueil).";
     }
     document.getElementById("pp").textContent = j.paused ? "▶" : "⏸";
   } catch (e) {}
