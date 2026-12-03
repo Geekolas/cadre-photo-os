@@ -62,7 +62,12 @@ Une photo ajoutée apparaît dans le diaporama en quelques secondes.
 
 ### Mises à jour par internet
 
-Le cadre cherche chaque nuit (vers 3 h 30) une nouvelle version sur la page [Releases](../../releases) et l'installe tout seul. Dans **Système → Mises à jour**, on voit la version installée, on peut chercher et installer une mise à jour tout de suite, désactiver l'installation automatique, ou revenir à la version précédente.
+Le cadre cherche chaque jour, à l'heure choisie (3 h 30 par défaut), une nouvelle version sur la page [Releases](../../releases) et l'installe tout seul. S'il est éteint à cette heure-là, il le fait dès qu'il est rallumé. Dans **Système → Mises à jour**, on voit la version installée, et on peut :
+
+- **Mettre à jour maintenant** : cherche et installe tout de suite la nouvelle version ; si le cadre est déjà à jour, rien ne se passe ;
+- **Réinstaller la version** : retélécharge et réinstalle la version en cours ;
+- régler l'heure de la mise à jour automatique, ou la désactiver ;
+- **Revenir à la version précédente**.
 
 Seul le programme du cadre (afficheur et interface web) est remplacé : **photos, comptes, Wi-Fi et réglages sont conservés**, inutile de reflasher la carte. Si la nouvelle version ne démarre pas correctement, le cadre revient tout seul à la précédente, y compris après une coupure de courant pendant l'installation. Les changements du système lui-même (paquets Debian, services) demandent encore de reflasher.
 

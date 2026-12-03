@@ -440,7 +440,8 @@ def test_update():
     subprocess.run([os.path.join(ROOT, "build/build-app.sh"), "v2026.12.10", out], check=True,
                    stdout=subprocess.DEVNULL)
     pkg = os.path.join(out, "cadre-app-v2026.12.10.tar.gz")
-    api = os.path.join(d, "latest.json")
+    os.makedirs(os.path.join(d, "releases", "tags"))
+    api = os.path.join(d, "releases", "latest")
 
     def publish(tag, pkg_path):
         name = os.path.basename(pkg_path)
@@ -449,6 +450,7 @@ def test_update():
             {"name": name, "browser_download_url": "file://" + pkg_path},
             {"name": name + ".sha256", "browser_download_url": "file://" + pkg_path + ".sha256"},
         ]}, open(api, "w"))
+        shutil.copy(api, os.path.join(d, "releases", "tags", tag))
     publish("v2026.12.10", pkg)
 
     os.environ.update(CADRE_APP_DIR=cc.APP_UPDATE_DIR, CADRE_FACTORY_DIR=factory,
@@ -460,6 +462,27 @@ def test_update():
     upd.is_active = lambda unit: True
     upd.healthy = lambda need: health["ok"]
 
+    def auto():  # chaque appel simule un nouveau jour, heure choisie dépassée
+        st = cc.read_json(upd.STATUS, {}) or {}
+        st.pop("auto_day", None)
+        cc.write_json(upd.STATUS, st)
+        return upd.cmd_install(auto=True)
+
+    # heure réglable : pas avant l'heure choisie, et une seule fois par jour
+    import datetime
+    s = cc.load_settings()
+    s["update_time"] = "04:15"
+    cc.save_settings(s)
+    assert upd.update_time() == (4, 15)
+    assert not upd.auto_due(datetime.datetime(2026, 12, 5, 4, 14))
+    assert upd.auto_due(datetime.datetime(2026, 12, 5, 4, 15))
+    assert upd.auto_due(datetime.datetime(2026, 12, 5, 18, 0))  # cadre rallumé dans la journée
+    cc.write_json(upd.STATUS, {"auto_day": "2026-12-05"})
+    assert not upd.auto_due(datetime.datetime(2026, 12, 5, 18, 0))
+    assert upd.auto_due(datetime.datetime(2026, 12, 6, 4, 20))
+    s["update_time"] = "00:00"
+    cc.save_settings(s)
+
     assert upd.is_newer("v2026.12.10", "v2026.12.02") and not upd.is_newer("v2026.12.02", "v2026.12.10")
     assert not upd.is_newer("v2026.12.10", "20261202-1042-318b4b7")  # image de test : pas en auto
     assert upd.current_version() == "v2026.12.02"
@@ -469,14 +492,14 @@ def test_update():
     s = cc.load_settings()
     s["auto_update"] = False
     cc.save_settings(s)
-    assert "skipped" in upd.cmd_install(auto=True)
+    assert "skipped" in auto()
     s["auto_update"] = True
     cc.save_settings(s)
 
     # installation : seul le dossier de l'appli change, les photos restent
     photo = os.path.join(cc.PHOTOS_DIR, cc.DEFAULT_ALBUM, "garder.jpg")
     open(photo, "wb").write(jpeg(50, 50, (1, 2, 3)).read())
-    r = upd.cmd_install(auto=True)
+    r = auto()
     assert r["state"] == "ok" and restarts, r
     assert upd.current_version() == "v2026.12.10"
     assert os.path.realpath(upd.active_dir()) == os.path.realpath(
@@ -484,7 +507,7 @@ def test_update():
     assert os.path.isfile(os.path.join(upd.active_dir(), "web/templates/systeme.html"))
     assert not os.path.exists(upd.PENDING) and os.path.exists(photo)
     assert upd.cmd_check()["available"] is False
-    assert "skipped" in upd.cmd_install(auto=True)
+    assert "skipped" in auto()
     # le lanceur des services choisit bien la version installée
     assert "/data/app/current" in open(os.path.join(ROOT, "rootfs/usr/local/sbin/cadre-app")).read()
 
@@ -507,7 +530,7 @@ def test_update():
     # retour à la version précédente (celle de l'image), et pas de réinstallation automatique
     r = upd.cmd_rollback()
     assert upd.current_version() == "v2026.12.02" and not os.path.lexists(upd.CURRENT)
-    assert "skipped" in upd.cmd_install(auto=True)
+    assert "skipped" in auto()
     assert c.get("/api/maj").get_json()["available"] is True
 
     # nouvelle version qui ne démarre pas : retour automatique à l'ancienne
@@ -515,6 +538,8 @@ def test_update():
                    stdout=subprocess.DEVNULL)
     publish("v2026.12.11", os.path.join(out, "cadre-app-v2026.12.11.tar.gz"))
     health["ok"] = False
+    cc.write_json(upd.STATUS, {k: v for k, v in (cc.read_json(upd.STATUS, {}) or {}).items()
+                               if k != "auto_day"})
     assert upd.main(["cadre-update", "auto"]) == 1
     st = cc.read_json(upd.STATUS)
     assert st["state"] == "error" and st["refused"] == "v2026.12.11", st
@@ -525,6 +550,22 @@ def test_update():
     assert upd.current_version() == "v2026.12.11"
     # anciennes versions supprimées : seules la version en cours et la précédente restent
     assert os.listdir(upd.VERSIONS) == ["v2026.12.11"], os.listdir(upd.VERSIONS)
+    # déjà à jour : « Mettre à jour maintenant » ne réinstalle rien
+    n = len(restarts)
+    assert upd.main(["cadre-update", "install"]) == 0 and len(restarts) == n
+    # « Réinstaller la version » : retéléchargée et réinstallée à côté
+    assert upd.main(["cadre-update", "reinstall"]) == 0 and len(restarts) > n
+    assert upd.current_version() == "v2026.12.11"
+    assert os.path.basename(upd.active_dir()).startswith("v2026.12.11.")
+    assert len(os.listdir(upd.VERSIONS)) == 2
+    # page Système : heure enregistrée, bouton de réinstallation
+    r = c.post("/api/maj", json={"action": "time", "time": "02:45"}, headers={"X-Csrf": tok})
+    assert r.status_code == 200 and cc.load_settings()["update_time"] == "02:45"
+    assert c.post("/api/maj", json={"action": "time", "time": "25:00"},
+                  headers={"X-Csrf": tok}).status_code == 400
+    html = c.get("/systeme").get_data(as_text=True)
+    assert 'value="02:45"' in html and "Réinstaller la version" in html
+    assert "Mettre à jour maintenant" in html
 
     # paquet abîmé : refusé, rien ne change
     bad = os.path.join(d, "cadre-app-v2026.12.20.tar.gz")

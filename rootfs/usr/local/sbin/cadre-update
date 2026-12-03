@@ -6,8 +6,12 @@ Seul le programme est remplacé : il est installé dans /data/app/versions/<vers
 Si la nouvelle version ne démarre pas, le cadre revient tout seul à la précédente.
 
   cadre-update check     cherche une nouvelle version (sans rien installer)
-  cadre-update auto      chaque nuit : installe la nouvelle version si l'option est activée
-  cadre-update install   installe la dernière version publiée (bouton « Mettre à jour »)
+  cadre-update auto      toutes les 15 min : à l'heure choisie (page Système), une fois par jour,
+                         installe la nouvelle version si l'option est activée
+  cadre-update install   tout de suite : installe la nouvelle version s'il y en a une, même
+                         refusée après un échec (bouton « Mettre à jour maintenant ») ;
+                         ne fait rien si le cadre est déjà à jour
+  cadre-update reinstall réinstalle la version en cours (bouton « Réinstaller la version »)
   cadre-update rollback  revient à la version précédente
   cadre-update boot      au démarrage : annule une installation interrompue (coupure de courant)
 
@@ -27,6 +31,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import urllib.parse
 import urllib.request
 
 APP_DIR = os.environ.get("CADRE_APP_DIR", "/data/app")
@@ -158,6 +163,26 @@ def auto_enabled():
     return s.get("auto_update", True) is not False
 
 
+DEFAULT_TIME = "03:30"
+
+
+def update_time():
+    """Heure de la mise à jour automatique (« HH:MM », réglée dans la page Système)."""
+    v = (read_json(SETTINGS_FILE, {}) or {}).get("update_time") or DEFAULT_TIME
+    m = re.match(r"^([01]\d|2[0-3]):([0-5]\d)$", str(v))
+    return (int(m.group(1)), int(m.group(2))) if m else (3, 30)
+
+
+def auto_due(when=None):
+    """L'heure choisie est-elle passée aujourd'hui, sans essai déjà fait aujourd'hui ?
+    (cadre éteint à cette heure-là : la mise à jour se fait dès qu'il est rallumé)"""
+    when = when or datetime.datetime.now()
+    h, m = update_time()
+    if (when.hour, when.minute) < (h, m):
+        return False
+    return (read_json(STATUS, {}) or {}).get("auto_day") != when.date().isoformat()
+
+
 # ---------------------------------------------------------------------------
 # GitHub
 # ---------------------------------------------------------------------------
@@ -167,10 +192,13 @@ def _open(url, timeout=30):
     return urllib.request.urlopen(req, timeout=timeout)
 
 
-def fetch_latest():
-    """Dernière release publiée : {"version", "package", "sha256_url", "notes"}."""
+def fetch_latest(tag=None):
+    """Dernière release publiée (ou celle de ce tag) : {"version", "package", "sha256_url"}."""
+    url = API_URL
+    if tag:
+        url = re.sub(r"/latest$", "", API_URL) + "/tags/" + urllib.parse.quote(tag, safe="")
     try:
-        with _open(API_URL) as r:
+        with _open(url) as r:
             rel = json.load(r)
     except Exception as e:
         raise UpdateError("impossible de joindre GitHub (%s)" % getattr(e, "reason", e))
@@ -314,7 +342,7 @@ def switch_to(target):
         set_link(CURRENT, target)
 
 
-def install(info):
+def install(info, reinstall=False):
     cur_dir, cur_ver = active_dir(), current_version()
     os.makedirs(VERSIONS, exist_ok=True)
     work = tempfile.mkdtemp(dir=APP_DIR, prefix=".dl-")
@@ -323,7 +351,10 @@ def install(info):
         name = re.sub(r"[^A-Za-z0-9._-]", "_", info["version"])
         dest = os.path.join(VERSIONS, name)
         if os.path.realpath(dest) == os.path.realpath(cur_dir):
-            raise UpdateError("la version %s est déjà installée" % info["version"])
+            if not reinstall:
+                raise UpdateError("la version %s est déjà installée" % info["version"])
+            # réinstallation de la version en cours : dans un autre dossier
+            dest = os.path.join(VERSIONS, "%s.%d" % (name, time.time()))
         shutil.rmtree(dest, ignore_errors=True)
         os.replace(ready, dest)
     finally:
@@ -373,8 +404,12 @@ def cmd_check():
 
 
 def cmd_install(auto=False):
-    if auto and not auto_enabled():
-        return {"skipped": "mises à jour automatiques désactivées"}
+    if auto:
+        if not auto_enabled():
+            return {"skipped": "mises à jour automatiques désactivées"}
+        if not auto_due():
+            return {"skipped": "pas encore l'heure"}
+        status(auto_day=datetime.date.today().isoformat())
     info, available = check()
     if not available:
         return {"skipped": "à jour"}
@@ -383,6 +418,16 @@ def cmd_install(auto=False):
         if not is_newer(info["version"], current_version()) or refused == info["version"]:
             return {"skipped": "pas d'installation automatique de %s" % info["version"]}
     return install(info)
+
+
+def cmd_reinstall():
+    """Retélécharge et réinstalle la version en cours (fichiers abîmés, doute…)."""
+    cur = current_version()
+    status(state="check", message="Recherche de la version %s…" % cur)
+    info = fetch_latest(cur)
+    if info["version"] != cur or not info["package"]:
+        raise UpdateError("la version %s n'a pas de paquet de mise à jour à réinstaller" % cur)
+    return install(info, reinstall=True)
 
 
 def cmd_rollback():
@@ -420,7 +465,7 @@ def cmd_boot():
 
 def main(argv):
     cmd = argv[1] if len(argv) > 1 else "check"
-    cmds = {"check": cmd_check, "auto": lambda: cmd_install(auto=True), "install": cmd_install,
+    cmds = {"check": cmd_check, "auto": lambda: cmd_install(auto=True), "install": cmd_install, "reinstall": cmd_reinstall,
             "rollback": cmd_rollback, "boot": cmd_boot}
     if cmd not in cmds:
         print(__doc__)
