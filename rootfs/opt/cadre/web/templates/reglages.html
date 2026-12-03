@@ -2,18 +2,22 @@
 {% block title %}Affichage{% endblock %}
 {% block body %}
 {% set now = maintenant() %}
-{% macro choix(name, options, current) %}<select name="{{ name }}">{% for v, t in options %}<option value="{{ v }}" {{ 'selected' if current == v }}>{{ t }}</option>{% endfor %}</select>{% endmacro %}
-{% macro texte(p, show, titre, formats, aide) %}
-<div class="onglet-panneau" id="panneau-{{ p }}" role="tabpanel" data-p="{{ p }}" data-show="{{ show }}" {{ 'hidden' if p != 'time' }}>
-  <label class="check interrupteur"><input type="checkbox" name="{{ show }}" {{ 'checked' if s[show] }}> Afficher {{ titre|lower }}</label>
-  <p class="muted small">{{ aide }}</p>
+{% macro seg(name, current, options) -%}
+<div class="seg" role="radiogroup">{% for v, t in options %}<label><input type="radio" name="{{ name }}" value="{{ v }}" {{ 'checked' if current|string == v|string }}><span>{{ t }}</span></label>{% endfor %}</div>
+{%- endmacro %}
+{% macro switch(name, checked, titre, aide='') -%}
+<label class="switch"><span>{{ titre }}{% if aide %}<span class="aide">{{ aide }}</span>{% endif %}</span><input type="checkbox" name="{{ name }}" {{ 'checked' if checked }}></label>
+{%- endmacro %}
+{% macro texte(p, show, titre, formats, aide='') %}
+<div class="texte-bloc {{ 'actif' if s[show] }}" data-p="{{ p }}" data-show="{{ show }}">
+  <label class="switch"><span>{{ titre }}{% if aide %}<span class="aide">{{ aide }}</span>{% endif %}</span><input type="checkbox" name="{{ show }}" {{ 'checked' if s[show] }}></label>
   <div class="grille">
-    <label>Format{{ choix(p ~ '_format', formats, s[p ~ '_format']) }}</label>
-    <label>Position{{ choix(p ~ '_pos', [('tl', 'En haut à gauche'), ('tc', 'En haut au milieu'), ('tr', 'En haut à droite'), ('c', 'Au centre'), ('bl', 'En bas à gauche'), ('bc', 'En bas au milieu'), ('br', 'En bas à droite')], s[p ~ '_pos']) }}</label>
-    <label>Taille{{ choix(p ~ '_size', [('xs', 'Très petite'), ('s', 'Petite'), ('m', 'Moyenne'), ('l', 'Grande'), ('xl', 'Très grande'), ('xxl', 'Géante')], s[p ~ '_size']) }}</label>
-    <label>Police{{ choix(p ~ '_font', [('classique', 'Classique'), ('moderne', 'Moderne'), ('elegante', 'Élégante (serif)'), ('horloge', 'Horloge (chiffres fixes)')], s[p ~ '_font']) }}</label>
-    <label>Épaisseur{{ choix(p ~ '_weight', [('light', 'Fine'), ('regular', 'Normale'), ('bold', 'Grasse')], s[p ~ '_weight']) }}</label>
-    <label>Effet{{ choix(p ~ '_effect', [('contour', 'Contour noir'), ('ombre', 'Ombre'), ('fond', 'Fond sombre'), ('aucun', 'Aucun')], s[p ~ '_effect']) }}</label>
+    <label>Format<select name="{{ p }}_format">{% for v, t in formats %}<option value="{{ v }}" {{ 'selected' if s[p ~ '_format'] == v }}>{{ t }}</option>{% endfor %}</select></label>
+    <label>Position<select name="{{ p }}_pos">{% for v, t in [('tl', 'En haut à gauche'), ('tc', 'En haut au milieu'), ('tr', 'En haut à droite'), ('c', 'Au centre'), ('bl', 'En bas à gauche'), ('bc', 'En bas au milieu'), ('br', 'En bas à droite')] %}<option value="{{ v }}" {{ 'selected' if s[p ~ '_pos'] == v }}>{{ t }}</option>{% endfor %}</select></label>
+    <label>Taille<select name="{{ p }}_size">{% for v, t in [('xs', 'Très petite'), ('s', 'Petite'), ('m', 'Moyenne'), ('l', 'Grande'), ('xl', 'Très grande'), ('xxl', 'Géante')] %}<option value="{{ v }}" {{ 'selected' if s[p ~ '_size'] == v }}>{{ t }}</option>{% endfor %}</select></label>
+    <label>Police<select name="{{ p }}_font">{% for v, t in [('classique', 'Classique'), ('moderne', 'Moderne'), ('elegante', 'Élégante (serif)'), ('horloge', 'Horloge (chiffres fixes)')] %}<option value="{{ v }}" {{ 'selected' if s[p ~ '_font'] == v }}>{{ t }}</option>{% endfor %}</select></label>
+    <label>Épaisseur<select name="{{ p }}_weight">{% for v, t in [('light', 'Fine'), ('regular', 'Normale'), ('bold', 'Grasse')] %}<option value="{{ v }}" {{ 'selected' if s[p ~ '_weight'] == v }}>{{ t }}</option>{% endfor %}</select></label>
+    <label>Effet<select name="{{ p }}_effect">{% for v, t in [('contour', 'Contour noir'), ('ombre', 'Ombre'), ('fond', 'Fond sombre'), ('aucun', 'Aucun')] %}<option value="{{ v }}" {{ 'selected' if s[p ~ '_effect'] == v }}>{{ t }}</option>{% endfor %}</select></label>
     <label>Couleur<input type="color" name="{{ p }}_color" value="{{ s[p ~ '_color'] }}"></label>
     <label class="check"><input type="checkbox" name="{{ p }}_italic" {{ 'checked' if s[p ~ '_italic'] }}> Italique</label>
   </div>
@@ -21,86 +25,103 @@
 {% endmacro %}
 {% set iv = s.interval %}
 {% if iv % 3600 == 0 %}{% set unit, val = 3600, iv // 3600 %}{% elif iv % 60 == 0 %}{% set unit, val = 60, iv // 60 %}{% else %}{% set unit, val = 1, iv %}{% endif %}
-<form method="post" class="settings reglages">
+<div class="page-head">
+  <div><h1>Affichage</h1><p>Ce que montre l'écran du cadre, et à quels moments. Les changements s'appliquent dès que vous enregistrez.</p></div>
+</div>
+<form method="post" class="panel settings">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <h1>Affichage</h1>
 
-  <details class="card section" data-id="diaporama" open>
-    <summary><b>Diaporama</b><span class="muted small">Durée, ordre, albums</span></summary>
-    <div class="grille">
-      <label>Durée par photo
-        <span class="row"><input type="number" name="interval" min="1" max="86400" value="{{ val }}" style="width:6em">
-        {{ choix('interval_unit', [(1, 'secondes'), (60, 'minutes'), (3600, 'heures')], unit) }}</span>
-      </label>
-      <label>Ordre{{ choix('order', [('random', 'Aléatoire (sans répétition)'), ('date', 'Chronologique (date de prise de vue)'), ('name', 'Par nom')], s.order) }}</label>
-      <label>Transition{{ choix('transition', [('fade', 'Fondu enchaîné'), ('none', 'Aucune')], s.transition) }}</label>
+  <section class="sect">
+    <div class="sect-head"><h2>Diaporama</h2><p>Le rythme et l'ordre de passage des photos.</p></div>
+    <div class="sect-body">
+      <div class="lab">Durée de chaque photo</div>
+      <div class="row" style="margin-bottom:16px"><input type="number" name="interval" min="1" max="86400" value="{{ val }}" style="width:6em" aria-label="Durée">
+        <select name="interval_unit" aria-label="Unité"><option value="1" {{ 'selected' if unit == 1 }}>secondes</option><option value="60" {{ 'selected' if unit == 60 }}>minutes</option><option value="3600" {{ 'selected' if unit == 3600 }}>heures</option></select></div>
+      <div class="lab">Ordre</div>
+      <div style="margin-bottom:16px">{{ seg('order', s.order, [('random', 'Au hasard'), ('date', 'Par date de prise de vue'), ('name', 'Par nom')]) }}</div>
+      <div class="lab">Passage d'une photo à l'autre</div>
+      <div style="margin-bottom:20px">{{ seg('transition', s.transition, [('fade', 'Fondu'), ('none', 'Direct')]) }}</div>
+      {{ switch('event_mode', s.event_mode, "Mode événement", "Les photos qui viennent d'arriver passent en priorité, pratique pendant une fête.") }}
     </div>
-    <label class="check"><input type="checkbox" name="event_mode" {{ 'checked' if s.event_mode }}> Mode événement (nouvelles photos en priorité)</label>
-    <fieldset>
-      <legend>Albums diffusés (aucun coché = tous)</legend>
-      {% for a in albums %}<label class="check"><input type="checkbox" name="albums" value="{{ a }}" {{ 'checked' if a in s.albums }}> {{ a }}</label>{% endfor %}
-    </fieldset>
-  </details>
+  </section>
 
-  <details class="card section" data-id="ecran">
-    <summary><b>Écran et cadrage</b><span class="muted small">Rotation, deux photos, fond flou</span></summary>
-    <div class="grille">
-      <label>Rotation de l'écran{{ choix('rotation', [(0, '0°'), (90, '90°'), (180, '180°'), (270, '270°')], s.rotation) }}</label>
-      <label>Cadrage{{ choix('fit', [('contain', 'Ajuster (photo entière)'), ('cover', "Remplir l'écran (rognage)")], s.fit) }}</label>
+  <section class="sect" id="diffusion">
+    <div class="sect-head"><h2>Albums diffusés</h2><p>Les albums dont les photos passent sur le cadre. Si aucun n'est coché, tous passent.</p></div>
+    <div class="sect-body">
+      <div class="liste-cases">{% for a in albums %}<label class="check"><input type="checkbox" name="albums" value="{{ a }}" {{ 'checked' if a in s.albums }}> {{ a }}</label>{% endfor %}</div>
     </div>
-    <label class="check"><input type="checkbox" name="blur_background" {{ 'checked' if s.blur_background }}> Fond flou pour combler les bandes</label>
-    <label class="check"><input type="checkbox" name="pair_photos" {{ 'checked' if s.pair_photos }}> Deux photos à la fois : 2 portraits côte à côte (écran à 0° ou 180°), 2 paysages l'un au-dessus de l'autre (écran à 90° ou 270°)</label>
-  </details>
+  </section>
 
-  <details class="card section" data-id="textes" open>
-    <summary><b>Heure et dates à l'écran</b><span class="muted small">Heure, date du jour, date de la photo</span></summary>
-    <div id="apercu" class="apercu" aria-hidden="true"></div>
-    <p class="muted small">Aperçu approximatif. Chaque élément se règle dans son onglet.</p>
-    <div class="onglets" role="tablist">
-      {% for p, show, titre in [('time', 'show_time', 'Heure'), ('date', 'show_date', 'Date du jour'), ('photo', 'show_caption', 'Date de la photo')] %}
-      <button type="button" role="tab" data-p="{{ p }}" aria-selected="{{ 'true' if p == 'time' else 'false' }}"><span class="voyant" data-show="{{ show }}"></span>{{ titre }}</button>
-      {% endfor %}
+  <section class="sect">
+    <div class="sect-head"><h2>Cadrage et orientation</h2><p>Comment chaque photo occupe l'écran.</p></div>
+    <div class="sect-body">
+      <div class="lab">Cadrage</div>
+      <div style="margin-bottom:6px">{{ seg('fit', s.fit, [('contain', 'Photo entière'), ('cover', "Remplir l'écran")]) }}</div>
+      <p class="aide" style="margin-bottom:16px">« Remplir l'écran » rogne les bords de la photo.</p>
+      {{ switch('blur_background', s.blur_background, "Fond flou derrière la photo", "Remplit les bandes vides avec une version floue de la photo.") }}
+      <div class="lab">Rotation de l'écran</div>
+      <div style="margin-bottom:6px">{{ seg('rotation', s.rotation, [(0, '0°'), (90, '90°'), (180, '180°'), (270, '270°')]) }}</div>
+      <p class="aide" style="margin-bottom:16px">90° ou 270° si l'écran est posé en hauteur.</p>
+      {{ switch('pair_photos', s.pair_photos, "Deux photos à la fois", "Deux portraits côte à côte sur un écran en largeur, deux paysages l'un au-dessus de l'autre sur un écran en hauteur.") }}
     </div>
-    {{ texte('time', 'show_time', "l'heure", [('hm', format_time(now, 'hm')), ('h', format_time(now, 'h')), ('12', format_time(now, '12') ~ ' (sur 12 heures)')], "Mise à jour chaque minute.") }}
-    {{ texte('date', 'show_date', "la date du jour", [('long', format_date(now, 'long')), ('long_annee', format_date(now, 'long_annee')), ('court', format_date(now, 'court')), ('chiffres', format_date(now, 'chiffres'))], "La date d'aujourd'hui, mise à jour à minuit.") }}
-    {{ texte('photo', 'show_caption', "la date de la photo", [('chiffres', format_photo_date(date_exemple, 'chiffres')), ('long', format_photo_date(date_exemple, 'long')), ('court', format_photo_date(date_exemple, 'court')), ('mois', format_photo_date(date_exemple, 'mois')), ('annee', format_photo_date(date_exemple, 'annee'))], "Date de prise de vue, dans chaque photo (les deux quand elles sont deux), précédée de la légende si la photo en a une. Rien ne s'affiche si la date est inconnue.") }}
-  </details>
+  </section>
 
-  <details class="card section" data-id="veille">
-    <summary><b>Mise en veille</b><span class="muted small">{{ ('Allumé de ' ~ s.schedule_on ~ ' à ' ~ s.schedule_off) if s.schedule_enabled else 'Écran toujours allumé' }}</span></summary>
-    <label class="check"><input type="checkbox" name="schedule_enabled" {{ 'checked' if s.schedule_enabled }}> Éteindre l'écran la nuit</label>
-    <span class="row">Allumé de <input type="time" name="schedule_on" value="{{ s.schedule_on }}"> à <input type="time" name="schedule_off" value="{{ s.schedule_off }}"></span>
-  </details>
-
-  <details class="card section" data-id="qr">
-    <summary><b>QR code et invités</b><span class="muted small">{{ {'standard': 'QR code de connexion', 'invite': 'QR code invité'}.get(s.qr_mode, 'Aucun QR code') }}</span></summary>
-    <label class="check"><input type="radio" name="qr_mode" value="off" {{ 'checked' if s.qr_mode not in ('standard', 'invite') }}> Aucun</label>
-    <label class="check"><input type="radio" name="qr_mode" value="standard" {{ 'checked' if s.qr_mode == 'standard' }}> Standard : ouvre la page de connexion du cadre (il faut un compte)</label>
-    <label class="check"><input type="radio" name="qr_mode" value="invite" {{ 'checked' if s.qr_mode == 'invite' }}> Invité : ajoute des photos sans compte</label>
-    <div class="grille">
-      <label>Coin{{ choix('qr_corner', [('tr', 'En haut à droite'), ('tl', 'En haut à gauche'), ('br', 'En bas à droite'), ('bl', 'En bas à gauche')], s.qr_corner) }}</label>
-      <label>Taille{{ choix('qr_size', [('s', 'Petit'), ('m', 'Moyen'), ('l', 'Grand')], s.qr_size or 'm') }}</label>
+  <section class="sect">
+    <div class="sect-head"><h2>Heure et dates</h2><p>Affichées par-dessus les photos : l'heure, la date du jour et la date de chaque photo. Chacune a ses propres réglages. L'aperçu est approximatif.</p></div>
+    <div class="sect-body">
+      <div class="ecran"><div id="apercu" class="apercu" aria-hidden="true"></div></div>
+      {{ texte('time', 'show_time', "Heure", [('hm', format_time(now, 'hm')), ('h', format_time(now, 'h')), ('12', format_time(now, '12') ~ ' (sur 12 heures)')]) }}
+      {{ texte('date', 'show_date', "Date du jour", [('long', format_date(now, 'long')), ('long_annee', format_date(now, 'long_annee')), ('court', format_date(now, 'court')), ('chiffres', format_date(now, 'chiffres'))]) }}
+      {{ texte('photo', 'show_caption', "Date de la photo", [('chiffres', format_photo_date(date_exemple, 'chiffres')), ('long', format_photo_date(date_exemple, 'long')), ('court', format_photo_date(date_exemple, 'court')), ('mois', format_photo_date(date_exemple, 'mois')), ('annee', format_photo_date(date_exemple, 'annee'))], "Date de prise de vue, dans chaque photo, avec la légende reçue s'il y en a une.") }}
     </div>
-    <fieldset class="guest-albums">
-      <legend>Albums ouverts aux invités</legend>
-      <label class="check"><input type="radio" name="guest_all" value="1" {{ 'checked' if s.guest_all }}> Tous les albums</label>
-      <label class="check"><input type="radio" name="guest_all" value="0" {{ 'checked' if not s.guest_all }}> Seulement ceux cochés :</label>
-      <div class="sub">
-      {% for a in albums %}<label class="check"><input type="checkbox" name="guest_albums" value="{{ a }}" {{ 'checked' if a in s.guest_albums }}> {{ a }}</label>{% endfor %}
+  </section>
+
+  <section class="sect">
+    <div class="sect-head"><h2>Mise en veille</h2><p>L'écran s'éteint la nuit et se rallume tout seul le matin.</p></div>
+    <div class="sect-body">
+      {{ switch('schedule_enabled', s.schedule_enabled, "Éteindre l'écran la nuit") }}
+      <div class="row">Allumé de <input type="time" name="schedule_on" value="{{ s.schedule_on }}" aria-label="Heure d'allumage"> à <input type="time" name="schedule_off" value="{{ s.schedule_off }}" aria-label="Heure d'extinction"></div>
+    </div>
+  </section>
+
+  <section class="sect">
+    <div class="sect-head"><h2>QR code et invités</h2><p>Un QR code dans un coin de l'écran, pour que vos proches ajoutent des photos depuis leur téléphone.</p></div>
+    <div class="sect-body">
+      <div class="choix" style="margin-bottom:16px">
+        <label><input type="radio" name="qr_mode" value="off" {{ 'checked' if s.qr_mode not in ('standard', 'invite') }}><span><b>Pas de QR code</b></span></label>
+        <label><input type="radio" name="qr_mode" value="standard" {{ 'checked' if s.qr_mode == 'standard' }}><span><b>Pour les comptes de la famille</b><span class="aide">Ouvre la page de connexion du cadre : il faut un compte.</span></span></label>
+        <label><input type="radio" name="qr_mode" value="invite" {{ 'checked' if s.qr_mode == 'invite' }}><span><b>Pour les invités</b><span class="aide">Ajoute des photos sans compte. Ils ne voient ni les réglages ni les comptes.</span></span></label>
       </div>
-      <p class="muted small">Les invités ne voient que ces albums et n'ajoutent des photos que dedans. Les photos des autres albums restent invisibles pour eux, même quand elles passent sur le cadre.</p>
-    </fieldset>
-    <p class="muted small">Un invité peut regarder les albums qui lui sont ouverts, y ajouter des photos et supprimer les siennes, sans voir l'affichage, le système ni les comptes. Choisir « Aucun » ou « Standard » coupe aussitôt l'accès des invités ; le réactiver crée un nouveau QR code.</p>
-    {% if qr_link %}
-    <div class="row qr">
-      <img src="/qr.png?{{ qr_link|length }}{{ range(1000)|random }}" alt="QR code" width="120" height="120">
-      <div><code id="qrlink">{{ qr_link }}</code>
-      {% if s.qr_mode == 'invite' %}<br><button type="button" class="small" onclick="renew()">Nouveau QR code invité</button>{% endif %}</div>
+      <div class="champs">
+        <label>Coin de l'écran
+          <select name="qr_corner">{% for v, t in [('tr', 'En haut à droite'), ('tl', 'En haut à gauche'), ('br', 'En bas à droite'), ('bl', 'En bas à gauche')] %}<option value="{{ v }}" {{ 'selected' if s.qr_corner == v }}>{{ t }}</option>{% endfor %}</select>
+        </label>
+        <div><div class="lab">Taille</div>{{ seg('qr_size', s.qr_size or 'm', [('s', 'Petit'), ('m', 'Moyen'), ('l', 'Grand')]) }}</div>
+      </div>
+      <fieldset class="guest-albums" style="margin-top:8px">
+        <legend>Albums ouverts aux invités</legend>
+        <label class="check"><input type="radio" name="guest_all" value="1" {{ 'checked' if s.guest_all }}> Tous les albums</label>
+        <label class="check"><input type="radio" name="guest_all" value="0" {{ 'checked' if not s.guest_all }}> Seulement ceux cochés :</label>
+        <div class="sous liste-cases">
+        {% for a in albums %}<label class="check"><input type="checkbox" name="guest_albums" value="{{ a }}" {{ 'checked' if a in s.guest_albums }}> {{ a }}</label>{% endfor %}
+        </div>
+        <p class="aide">Les invités ne voient que ces albums et n'ajoutent des photos que dedans, même quand une photo d'un autre album passe sur le cadre.</p>
+      </fieldset>
+      <p class="aide">Passer à « Pas de QR code » ou « Pour les comptes » coupe aussitôt l'accès des invités. Le réactiver crée un nouveau QR code.</p>
+      {% if qr_link %}
+      <div class="qr">
+        <img src="/qr.png?{{ qr_link|length }}{{ range(1000)|random }}" alt="QR code affiché sur le cadre" width="120" height="120">
+        <div><code id="qrlink">{{ qr_link }}</code>
+        {% if s.qr_mode == 'invite' %}<button type="button" class="small" onclick="renew()">Nouveau QR code invité</button>{% endif %}</div>
+      </div>
+      {% endif %}
     </div>
-    {% endif %}
-  </details>
+  </section>
 
-  <div class="enregistrer"><button class="primary">Enregistrer</button></div>
+  <div class="sticky-save">
+    <span class="muted" id="modifie" hidden>Modifications non enregistrées</span>
+    <button class="primary">Enregistrer les réglages</button>
+  </div>
 </form>
 {% endblock %}
 {% block scripts %}
@@ -115,34 +136,17 @@
 <script>
 (function () {
   const box = document.getElementById("apercu"), form = box.closest("form");
-  const sizes = {xs: .5, s: .7, m: 1, l: 1.6, xl: 2.4, xxl: 3.6}, weights = {light: 300, regular: 400, bold: 700};
   const shows = {time: "show_time", date: "show_date", photo: "show_caption"};
+  const sizes = {xs: .5, s: .7, m: 1, l: 1.6, xl: 2.4, xxl: 3.6}, weights = {light: 300, regular: 400, bold: 700};
   fetch("/api/now").then(r => r.json()).then(c => {
     if (c.photo) box.style.backgroundImage = "url('/vignette/" + encodeURIComponent(c.album) + "/" + encodeURIComponent(c.photo) + "')";
   }).catch(() => {});
   function val(n) { const e = form.elements[n]; return e.type === "checkbox" ? e.checked : e.value; }
-  // onglets Heure / Date du jour / Date de la photo
-  const tabs = document.querySelectorAll(".onglets [role=tab]");
-  function choisir(p) {
-    tabs.forEach(b => b.setAttribute("aria-selected", b.dataset.p === p ? "true" : "false"));
-    document.querySelectorAll(".onglet-panneau").forEach(d => d.hidden = d.dataset.p !== p);
-    try { localStorage.setItem("cadre-onglet", p); } catch (e) {}
-  }
-  tabs.forEach(b => b.onclick = () => choisir(b.dataset.p));
-  try { const p = localStorage.getItem("cadre-onglet"); if (shows[p]) choisir(p); } catch (e) {}
-  // sections repliables : on se souvient de celles qui sont ouvertes
-  document.querySelectorAll("details.section").forEach(d => {
-    try { const o = localStorage.getItem("cadre-section-" + d.dataset.id); if (o !== null) d.open = o === "1"; } catch (e) {}
-    d.addEventListener("toggle", () => {
-      try { localStorage.setItem("cadre-section-" + d.dataset.id, d.open ? "1" : "0"); } catch (e) {}
-      draw();
-    });
-  });
   function draw() {
-    document.querySelectorAll(".voyant").forEach(v => v.classList.toggle("on", val(v.dataset.show)));
     const portrait = +val("rotation") % 180;
-    box.style.width = portrait ? "236px" : "";
-    box.style.height = portrait ? "420px" : box.clientWidth * 9 / 16 + "px";
+    box.parentNode.classList.toggle("portrait", !!portrait);
+    box.style.height = box.clientWidth * (portrait ? 16 / 9 : 9 / 16) + "px";
+    document.querySelectorAll(".texte-bloc").forEach(b => b.classList.toggle("actif", val(b.dataset.show)));
     const h = box.clientHeight, unit = Math.max(14 * h / 1080, h / 22), pad = unit / 2;
     box.innerHTML = "";
     const groups = {};
@@ -173,6 +177,7 @@
     }
   }
   form.addEventListener("input", draw);
+  form.addEventListener("input", () => document.getElementById("modifie").hidden = false);
   form.addEventListener("change", draw);
   addEventListener("resize", draw);
   draw();
