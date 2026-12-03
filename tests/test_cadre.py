@@ -43,7 +43,7 @@ def test_compose():
         s["fit"] = fit
         im = slideshow.compose_photo(p, (1920, 1080), s)
         assert im.size == (1920, 1080)
-    s["show_clock"] = True
+    s["show_time"] = s["show_date"] = True
     s["show_caption"] = True
     slideshow.draw_overlays(im, s, "01/02/2026")
     w = slideshow.compose_welcome((800, 480), s, 0)
@@ -143,7 +143,7 @@ def test_pair():
     paths = [os.path.join(b, names[1]), os.path.join(b, names[4])]
     im = slideshow.compose_pair(paths, (1080, 1920), dict(s, blur_background=False))
     assert im.getpixel((540, 800))[1] > 150 and im.getpixel((540, 1500))[0] > 150  # vert / jaune
-    s.update(show_caption=True, show_clock=True)
+    s.update(show_caption=True, show_time=True, show_date=True)
     slideshow.draw_overlays(im, s, ["1", "2"], slideshow.pair_boxes((1080, 1920)))
     # dans le diaporama réel
     cc.save_settings(s)
@@ -420,7 +420,7 @@ def test_invite():
     # écran : QR dans le coin, et second QR sur l'accueil
     s = cc.load_settings()
     for corner in ("tr", "tl", "br", "bl"):
-        s.update(qr_corner=corner, show_clock=True, show_caption=True)
+        s.update(qr_corner=corner, show_time=True, show_date=True, show_caption=True)
         im = slideshow.draw_corner_qr(Image.new("RGB", (1920, 1080), (200, 0, 0)), s, "http://192.168.1.20/invite/abc")
         assert im.getpixel((960, 540)) == (200, 0, 0)
         x = 30 if corner[1] == "l" else 1890
@@ -446,6 +446,75 @@ def test_invite():
     assert slideshow.corner_qr_url(dict(s, qr_mode="off")) is None
     a.post("/reglages", data=dict(base, qr_mode="off"))
     print("ok invité")
+
+
+def test_heure_date():
+    import datetime
+    import app as webapp
+    # ancien réglage unique « heure et date » : les deux restent affichées
+    cc.write_json(cc.SETTINGS_FILE, {"show_clock": True})
+    s = cc.load_settings()
+    assert s["show_time"] and s["show_date"]
+    cc.write_json(cc.SETTINGS_FILE, {"show_clock": False})
+    assert not cc.load_settings()["show_time"]
+    now = datetime.datetime(2026, 12, 3, 14, 5)
+    assert cc.format_time(now, "hm") == "14:05" and cc.format_time(now, "h") == "14 h 05"
+    assert cc.format_time(now, "12") == "2:05"
+    assert cc.format_date(now, "long") == "jeudi 3 décembre"
+    assert cc.format_date(now, "long_annee") == "jeudi 3 décembre 2026"
+    assert cc.format_date(now, "court") == "jeu. 3 déc." and cc.format_date(now, "chiffres") == "03/12/2026"
+    # chaque élément seul, à sa place, avec toutes les polices / effets
+    red = (200, 0, 0)
+
+    def drawn(**kw):
+        im = slideshow.draw_overlays(Image.new("RGB", (1920, 1080), red), dict(cc.DEFAULT_SETTINGS, **kw), None, now=now)
+        return im, [im.crop(b).getcolors(1) is None for b in
+                                              ((0, 0, 960, 540), (960, 0, 1920, 540), (0, 540, 960, 1080), (960, 540, 1920, 1080))]
+    assert drawn()[1] == [False] * 4
+    assert drawn(show_time=True, time_pos="tl")[1] == [True, False, False, False]
+    assert drawn(show_date=True, date_pos="bl")[1] == [False, False, True, False]
+    im, q = drawn(show_time=True, show_date=True)  # par défaut : en bas à droite, la date au-dessus
+    assert q == [False, False, False, True] and im.info["cadre_occupe"]["br"] > 1080 // 22 * 2
+    for f in cc.TEXT_FONTS:
+        for w in cc.TEXT_WEIGHTS:
+            for it in (False, True):
+                for fx in cc.TEXT_EFFECTS:
+                    im, q = drawn(show_time=True, time_pos="c", time_font=f, time_weight=w, time_italic=it,
+                                  time_effect=fx, time_size="xxl", time_color="#00ff00")
+                    assert any(px[1] > 200 and px[0] < 100 for px in [im.getpixel((x, 540)) for x in range(700, 1220, 4)]), (f, w, it, fx)
+    small = slideshow.render_text("14:05", dict(cc.DEFAULT_SETTINGS, time_size="xs"), "time", 49)[1]
+    big = slideshow.render_text("14:05", dict(cc.DEFAULT_SETTINGS, time_size="xxl"), "time", 49)[1]
+    assert big[3] - big[1] > 5 * (small[3] - small[1])
+    # date de la photo en bas à gauche : la date du jour se place au-dessus
+    s = dict(cc.DEFAULT_SETTINGS, show_date=True, date_pos="bl", show_caption=True)
+    im = slideshow.draw_overlays(Image.new("RGB", (1920, 1080), red), s, "12/07/2025", now=now)
+    assert im.info["cadre_occupe"]["bl"] > 1080 // 22 * 2
+    # le QR code se place à côté de l'heure
+    s = dict(cc.DEFAULT_SETTINGS, show_time=True, time_pos="tr", time_size="xl", qr_mode="standard", qr_corner="tr")
+    im = slideshow.decorate(Image.new("RGB", (1920, 1080), red), s, None, None, keep=True)
+    occ = im.info["cadre_occupe"]["tr"]
+    assert occ > 1080 // 22 * 2 and im.getpixel((1890, occ + 20)) == (20, 24, 32)  # QR sous l'heure
+    # page Affichage : réglages séparés, valeurs inconnues ignorées
+    a = webapp.app.test_client()
+    assert a.post("/connexion", data={"name": "admin", "p": "ancien1"}).status_code == 302
+    a.get("/")
+    with a.session_transaction() as sess:
+        tok = sess["csrf"]
+    r = a.get("/reglages")
+    assert r.status_code == 200 and b'name="time_font"' in r.data and b'name="date_color"' in r.data
+    assert a.get("/police/inter-light.otf").status_code == 200
+    assert a.get("/police/..%2Fslideshow.py").status_code == 404
+    base = {"csrf": tok, "interval": "15", "interval_unit": "1", "order": "random"}
+    a.post("/reglages", data=dict(base, show_time="on", time_pos="c", time_size="xxl", time_font="moderne",
+                                  time_weight="light", time_effect="ombre", time_color="#FFE9B0",
+                                  date_pos="nulle-part", date_color="rouge", date_font="comic"))
+    s = cc.load_settings()
+    assert s["show_time"] and not s["show_date"] and "show_clock" not in cc.read_json(cc.SETTINGS_FILE)
+    assert (s["time_pos"], s["time_size"], s["time_font"], s["time_weight"], s["time_effect"], s["time_color"]) == \
+        ("c", "xxl", "moderne", "light", "ombre", "#ffe9b0")
+    assert (s["date_pos"], s["date_color"], s["date_font"]) == ("br", "#ffffff", "classique")
+    os.unlink(cc.SETTINGS_FILE)
+    print("ok heure et date")
 
 
 def test_boot_conf():
@@ -676,6 +745,7 @@ if __name__ == "__main__":
         test_web()
         test_users()
         test_invite()
+        test_heure_date()
         test_update()
     finally:
         shutil.rmtree(TMP, ignore_errors=True)

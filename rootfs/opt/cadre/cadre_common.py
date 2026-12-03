@@ -37,7 +37,26 @@ DEFAULT_SETTINGS = {
     "rotation": 0,              # 0 / 90 / 180 / 270
     "pair_photos": False,       # 2 portraits côte à côte (écran en largeur) / 2 paysages (en hauteur)
     "albums": [],               # [] = tous les albums
-    "show_clock": False,
+    # heure et date de l'écran : deux éléments indépendants, chacun avec sa
+    # position, sa taille, sa police, sa graisse, sa couleur et son effet
+    "show_time": False,
+    "time_pos": "br",           # tl tc tr c bl bc br (coins, milieux haut/bas, centre)
+    "time_size": "l",           # xs s m l xl xxl (voir TEXT_SIZES)
+    "time_font": "classique",   # classique | moderne | elegante | horloge
+    "time_weight": "bold",      # light | regular | bold
+    "time_italic": False,
+    "time_color": "#ffffff",
+    "time_effect": "contour",   # contour | ombre | fond | aucun
+    "time_format": "hm",        # hm (14:05) | h (14 h 05) | 12 (2:05)
+    "show_date": False,
+    "date_pos": "br",
+    "date_size": "s",
+    "date_font": "classique",
+    "date_weight": "regular",
+    "date_italic": False,
+    "date_color": "#ffffff",
+    "date_effect": "contour",
+    "date_format": "long",      # long | long_annee | court | chiffres
     "show_caption": False,
     "schedule_enabled": False,
     "schedule_on": "07:00",
@@ -94,9 +113,44 @@ def read_json(path, default=None):
         return default
 
 
+TEXT_POSITIONS = ("tl", "tc", "tr", "c", "bl", "bc", "br")
+TEXT_SIZES = {"xs": 0.5, "s": 0.7, "m": 1.0, "l": 1.6, "xl": 2.4, "xxl": 3.6}  # × 1/22 de la hauteur
+TEXT_FONTS = ("classique", "moderne", "elegante", "horloge")
+TEXT_WEIGHTS = ("light", "regular", "bold")
+TEXT_EFFECTS = ("contour", "ombre", "fond", "aucun")
+TIME_FORMATS = ("hm", "h", "12")
+DATE_FORMATS = ("long", "long_annee", "court", "chiffres")
+_JOURS = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
+_MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août",
+         "septembre", "octobre", "novembre", "décembre"]
+_MOIS_COURT = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août",
+               "sept.", "oct.", "nov.", "déc."]
+
+
+def format_time(now, fmt):
+    if fmt == "h":
+        return "%d h %02d" % (now.hour, now.minute)
+    if fmt == "12":
+        return "%d:%02d" % ((now.hour % 12) or 12, now.minute)
+    return now.strftime("%H:%M")
+
+
+def format_date(now, fmt):
+    if fmt == "chiffres":
+        return now.strftime("%d/%m/%Y")
+    if fmt == "court":
+        return "%s %d %s" % (_JOURS[now.weekday()][:3] + ".", now.day, _MOIS_COURT[now.month - 1])
+    d = "%s %d %s" % (_JOURS[now.weekday()], now.day, _MOIS[now.month - 1])
+    return d + (" %d" % now.year) if fmt == "long_annee" else d
+
+
 def load_settings():
     s = dict(DEFAULT_SETTINGS)
-    s.update(read_json(SETTINGS_FILE, {}) or {})
+    saved = read_json(SETTINGS_FILE, {}) or {}
+    if "show_clock" in saved and "show_time" not in saved:
+        # ancien réglage unique « heure et date » : on garde ce qui était affiché
+        s["show_time"] = s["show_date"] = bool(saved["show_clock"])
+    s.update(saved)
     return s
 
 

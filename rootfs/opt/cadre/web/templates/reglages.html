@@ -1,6 +1,22 @@
 {% extends "base.html" %}
 {% block title %}Affichage{% endblock %}
 {% block body %}
+{% set now = maintenant() %}
+{% macro texte(p, titre, formats) %}
+<fieldset class="texte" data-p="{{ p }}">
+  <legend><label class="check" style="margin:0"><input type="checkbox" name="show_{{ p }}" {{ 'checked' if s['show_' ~ p] }}> {{ titre }}</label></legend>
+  <div class="grille">
+    <label>Format<select name="{{ p }}_format">{% for v, t in formats %}<option value="{{ v }}" {{ 'selected' if s[p ~ '_format'] == v }}>{{ t }}</option>{% endfor %}</select></label>
+    <label>Position<select name="{{ p }}_pos">{% for v, t in [('tl', 'En haut à gauche'), ('tc', 'En haut au milieu'), ('tr', 'En haut à droite'), ('c', 'Au centre'), ('bl', 'En bas à gauche'), ('bc', 'En bas au milieu'), ('br', 'En bas à droite')] %}<option value="{{ v }}" {{ 'selected' if s[p ~ '_pos'] == v }}>{{ t }}</option>{% endfor %}</select></label>
+    <label>Taille<select name="{{ p }}_size">{% for v, t in [('xs', 'Très petite'), ('s', 'Petite'), ('m', 'Moyenne'), ('l', 'Grande'), ('xl', 'Très grande'), ('xxl', 'Géante')] %}<option value="{{ v }}" {{ 'selected' if s[p ~ '_size'] == v }}>{{ t }}</option>{% endfor %}</select></label>
+    <label>Police<select name="{{ p }}_font">{% for v, t in [('classique', 'Classique'), ('moderne', 'Moderne'), ('elegante', 'Élégante (serif)'), ('horloge', 'Horloge (chiffres fixes)')] %}<option value="{{ v }}" {{ 'selected' if s[p ~ '_font'] == v }}>{{ t }}</option>{% endfor %}</select></label>
+    <label>Épaisseur<select name="{{ p }}_weight">{% for v, t in [('light', 'Fine'), ('regular', 'Normale'), ('bold', 'Grasse')] %}<option value="{{ v }}" {{ 'selected' if s[p ~ '_weight'] == v }}>{{ t }}</option>{% endfor %}</select></label>
+    <label>Effet<select name="{{ p }}_effect">{% for v, t in [('contour', 'Contour noir'), ('ombre', 'Ombre'), ('fond', 'Fond sombre'), ('aucun', 'Aucun')] %}<option value="{{ v }}" {{ 'selected' if s[p ~ '_effect'] == v }}>{{ t }}</option>{% endfor %}</select></label>
+    <label>Couleur<input type="color" name="{{ p }}_color" value="{{ s[p ~ '_color'] }}"></label>
+    <label class="check"><input type="checkbox" name="{{ p }}_italic" {{ 'checked' if s[p ~ '_italic'] }}> Italique</label>
+  </div>
+</fieldset>
+{% endmacro %}
 {% set iv = s.interval %}
 {% if iv % 3600 == 0 %}{% set unit, val = 3600, iv // 3600 %}{% elif iv % 60 == 0 %}{% set unit, val = 60, iv // 60 %}{% else %}{% set unit, val = 1, iv %}{% endif %}
 <form method="post" class="card settings">
@@ -38,7 +54,13 @@
     <legend>Albums diffusés (aucun coché = tous)</legend>
     {% for a in albums %}<label class="check"><input type="checkbox" name="albums" value="{{ a }}" {{ 'checked' if a in s.albums }}> {{ a }}</label>{% endfor %}
   </fieldset>
-  <label class="check"><input type="checkbox" name="show_clock" {{ 'checked' if s.show_clock }}> Afficher l'heure et la date</label>
+  <fieldset>
+    <legend>Heure et date à l'écran</legend>
+    <div id="apercu" class="apercu" aria-hidden="true"></div>
+    <p class="muted small">Aperçu approximatif : l'heure et la date se règlent chacune de leur côté.</p>
+    {{ texte('time', "Heure", [('hm', format_time(now, 'hm')), ('h', format_time(now, 'h')), ('12', format_time(now, '12') ~ ' (sur 12 heures)')]) }}
+    {{ texte('date', "Date du jour", [('long', format_date(now, 'long')), ('long_annee', format_date(now, 'long_annee')), ('court', format_date(now, 'court')), ('chiffres', format_date(now, 'chiffres'))]) }}
+  </fieldset>
   <label class="check"><input type="checkbox" name="show_caption" {{ 'checked' if s.show_caption }}> Afficher la date de la photo</label>
   <label class="check"><input type="checkbox" name="event_mode" {{ 'checked' if s.event_mode }}> Mode événement (nouvelles photos en priorité)</label>
   <fieldset>
@@ -70,7 +92,60 @@
 </form>
 {% endblock %}
 {% block scripts %}
+<style>
+{% for fam, base in [('moderne', 'inter-'), ('elegante', 'caladea-'), ('horloge', 'mono-')] %}{% for w, n, f in [(300, 'light', 'light'), (400, 'regular', 'regular'), (700, 'bold', 'bold')] %}{% set file = base ~ (('regular' if fam == 'elegante' and n == 'light' else n)) %}
+@font-face { font-family: "c-{{ fam }}"; font-weight: {{ w }}; src: url("/police/{{ file }}.{{ 'otf' if fam == 'moderne' else 'ttf' }}"); }
+@font-face { font-family: "c-{{ fam }}"; font-weight: {{ w }}; font-style: italic; src: url("/police/{{ file|replace('regular', '') }}italic.{{ 'otf' if fam == 'moderne' else 'ttf' }}"); }
+{% endfor %}{% endfor %}
+@font-face { font-family: "c-classique"; font-weight: 300 400; src: local("DejaVu Sans"), url("/police/dejavu.ttf"); }
+@font-face { font-family: "c-classique"; font-weight: 700; src: local("DejaVu Sans Bold"), url("/police/dejavu-bold.ttf"); }
+</style>
 <script>
+(function () {
+  const box = document.getElementById("apercu"), form = box.closest("form");
+  const sizes = {xs: .5, s: .7, m: 1, l: 1.6, xl: 2.4, xxl: 3.6}, weights = {light: 300, regular: 400, bold: 700};
+  fetch("/api/now").then(r => r.json()).then(c => {
+    if (c.photo) box.style.backgroundImage = "url('/vignette/" + encodeURIComponent(c.album) + "/" + encodeURIComponent(c.photo) + "')";
+  }).catch(() => {});
+  function val(n) { const e = form.elements[n]; return e.type === "checkbox" ? e.checked : e.value; }
+  function draw() {
+    const portrait = +val("rotation") % 180;
+    box.style.width = portrait ? "236px" : "";
+    box.style.height = portrait ? "420px" : box.clientWidth * 9 / 16 + "px";
+    const h = box.clientHeight, unit = Math.max(14 * h / 1080, h / 22), pad = unit / 2;
+    box.innerHTML = "";
+    const groups = {};
+    for (const p of ["time", "date"]) {
+      if (!val("show_" + p)) continue;
+      const sel = form.elements[p + "_format"], e = document.createElement("div");
+      e.textContent = sel.options[sel.selectedIndex].text.replace(" (sur 12 heures)", "");
+      const fs = unit * (sizes[val(p + "_size")] || 1), fx = val(p + "_effect"), sw = Math.max(1, fs / 19);
+      Object.assign(e.style, {fontFamily: '"c-' + val(p + "_font") + '", sans-serif', fontSize: fs + "px",
+        fontWeight: weights[val(p + "_weight")], fontStyle: val(p + "_italic") ? "italic" : "normal",
+        color: val(p + "_color"), lineHeight: 1.16, whiteSpace: "nowrap"});
+      if (fx === "contour") e.style.textShadow = [[-1,-1],[1,-1],[-1,1],[1,1],[0,-1],[0,1],[-1,0],[1,0]].map(([x, y]) => x * sw + "px " + y * sw + "px 0 #000").join(",");
+      if (fx === "ombre") e.style.textShadow = fs / 16 + "px " + fs / 16 + "px " + fs / 18 + "px rgba(0,0,0,.8)";
+      if (fx === "fond") Object.assign(e.style, {background: "rgba(0,0,0,.55)", padding: "0 " + fs / 5 + "px", borderRadius: fs / 5 + "px"});
+      (groups[val(p + "_pos")] = groups[val(p + "_pos")] || []).push(e);
+    }
+    for (const [pos, items] of Object.entries(groups)) {
+      const g = document.createElement("div");
+      g.className = "groupe";
+      if (pos[0] === "b") items.reverse();
+      Object.assign(g.style, {left: pad + "px", right: pad + "px",
+        alignItems: pos.endsWith("l") ? "flex-start" : pos.endsWith("r") ? "flex-end" : "center"});
+      if (pos[0] === "t") g.style.top = pad + "px";
+      else if (pos[0] === "b") g.style.bottom = pad + "px";
+      else Object.assign(g.style, {top: "50%", transform: "translateY(-50%)"});
+      items.forEach(i => g.appendChild(i));
+      box.appendChild(g);
+    }
+  }
+  form.addEventListener("input", draw);
+  form.addEventListener("change", draw);
+  addEventListener("resize", draw);
+  draw();
+})();
 async function renew() {
   if (!confirm("Créer un nouveau QR code invité ? Les invités déjà connectés seront déconnectés.")) return;
   await api("/api/invite", {}); location.reload();
