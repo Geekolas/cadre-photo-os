@@ -30,6 +30,12 @@ APP_UPDATE_DIR = os.environ.get("CADRE_APP_DIR", os.path.join(DATA_DIR, "app"))
 UPDATE_STATUS_FILE = os.path.join(APP_UPDATE_DIR, "status.json")
 
 IMAGE_EXT = (".jpg", ".jpeg", ".png", ".webp")
+# vidéos prêtes à passer sur le cadre (toujours en .mp4 H.264 : voir video.py)
+VIDEO_EXT = (".mp4",)
+MEDIA_EXT = IMAGE_EXT + VIDEO_EXT
+# vidéos acceptées à la réception (converties si besoin)
+VIDEO_IN_EXT = (".mp4", ".mov", ".m4v", ".3gp", ".mkv", ".webm", ".avi", ".mts", ".m2ts", ".mpg", ".mpeg")
+VIDEO_MAX_CHOICES = (30, 60, 120, 300)  # durée maximale gardée d'une vidéo (secondes)
 DEFAULT_ALBUM = "Général"
 
 DEFAULT_SETTINGS = {
@@ -41,6 +47,8 @@ DEFAULT_SETTINGS = {
     "rotation": 0,              # 0 / 90 / 180 / 270
     "pair_photos": False,       # 2 portraits côte à côte (écran en largeur) / 2 paysages (en hauteur)
     "albums": [],               # [] = tous les albums
+    "video_sound": False,       # son des vidéos (coupé par défaut)
+    "video_max": 60,            # durée maximale gardée d'une vidéo reçue (secondes)
     # heure et date de l'écran : deux éléments indépendants, chacun avec sa
     # position, sa taille, sa police, sa graisse, sa couleur et son effet
     "show_time": False,
@@ -205,11 +213,16 @@ def list_albums():
         return []
 
 
+def is_video(name):
+    return (name or "").lower().endswith(VIDEO_EXT)
+
+
 def list_photos(album):
+    """Photos et vidéos prêtes d'un album (les fichiers en cours d'écriture commencent par un point)."""
     d = os.path.join(PHOTOS_DIR, album)
     try:
         return sorted(f for f in os.listdir(d)
-                      if f.lower().endswith(IMAGE_EXT) and not f.startswith("."))
+                      if f.lower().endswith(MEDIA_EXT) and not f.startswith("."))
     except OSError:
         return []
 
@@ -225,7 +238,7 @@ def list_hidden():
     for a in albums:
         try:
             names = sorted(f for f in os.listdir(os.path.join(HIDDEN_DIR, a))
-                           if f.lower().endswith(IMAGE_EXT) and not f.startswith("."))
+                           if f.lower().endswith(MEDIA_EXT) and not f.startswith("."))
         except OSError:
             continue
         if names:

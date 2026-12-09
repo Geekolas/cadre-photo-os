@@ -13,9 +13,12 @@ arrivent par /run/cadre/cmd.
 import argparse
 import datetime
 import json
+import math
 import mmap
 import os
 import random
+import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -82,6 +85,12 @@ class FileBackend:
         self.show(new)
 
     def blank(self, on):
+        pass
+
+    def release(self):
+        """L'écran est prêté au lecteur vidéo (mpv)."""
+
+    def reacquire(self):
         pass
 
     def poll_quit(self):
@@ -182,6 +191,24 @@ class FBBackend:
         except OSError as e:
             log("mise en veille écran impossible :", e)
 
+    def release(self):
+        # mpv prend la main sur l'écran (DRM) ; à sa sortie, le noyau rend l'écran
+        # au framebuffer, qu'on redessine aussitôt
+        pass
+
+    def reacquire(self):
+        self._graphics_mode_again()
+
+    def _graphics_mode_again(self):
+        tty = getattr(self, "tty", None)
+        if tty is None:
+            return
+        try:
+            import fcntl
+            fcntl.ioctl(tty, 0x4B3A, 0x01)  # KD_GRAPHICS (au cas où mpv l'aurait changé)
+        except OSError:
+            pass
+
     def poll_quit(self):
         return False
 
@@ -233,6 +260,13 @@ class SDLBackend:
         if on:
             self.screen.fill((0, 0, 0))
             self.pg.display.flip()
+
+    def release(self):
+        # SDL tient l'écran (DRM) : on le lâche pendant la vidéo
+        self.pg.display.quit()
+
+    def reacquire(self):
+        self.__init__()
 
     def poll_quit(self):
         for ev in self.pg.event.get():
@@ -301,6 +335,8 @@ def photo_orientation(p):
     l'en-tête du fichier seulement (pas de décodage : rapide sur Pi Zero)."""
     if p in _orient_cache:
         return _orient_cache[p]
+    if cc.is_video(p[1]):
+        return None  # une vidéo passe toujours seule
     try:
         with Image.open(os.path.join(cc.PHOTOS_DIR, p[0], p[1])) as im:
             w, h = im.size
@@ -811,6 +847,214 @@ class Playlist:
 
 
 # --------------------------------------------------------------------------
+# Vidéos (mpv, décodage matériel H.264 ; les vidéos sont préparées à la réception)
+# --------------------------------------------------------------------------
+# Façons d'afficher la vidéo, essayées dans l'ordre (la première qui marche est gardée) :
+# OpenGL ES sur l'écran (mise à l'échelle par le GPU), sinon sortie DRM directe.
+MPV_OUTPUTS = [
+    ["--vo=gpu", "--gpu-context=drm", "--hwdec=v4l2m2m-copy"],
+    ["--vo=drm", "--hwdec=v4l2m2m-copy"],
+]
+# réglages qui ne demandent pas de quitter la vidéo en cours
+LIVE_KEYS = ("video_sound", "video_max")
+
+
+def hdmi_audio_device():
+    """Sortie son HDMI de l'écran (sinon le Pi 3 choisit la prise casque)."""
+    forced = os.environ.get("CADRE_AUDIO_DEVICE")
+    if forced:
+        return forced
+    try:
+        cards = open("/proc/asound/cards").read()
+    except OSError:
+        return "auto"
+    for line in cards.splitlines():
+        m = line.split("[", 1)
+        if len(m) == 2 and "hdmi" in line.lower():
+            card = m[1].split("]", 1)[0].strip()
+            return "alsa/hdmi:CARD=%s,DEV=0" % card
+    return "auto"
+
+
+class VideoPlayer:
+    """Lance mpv en plein écran et le pilote (pause, son) par sa socket de commandes."""
+
+    def __init__(self):
+        self.bin = os.environ.get("CADRE_MPV") or shutil.which("mpv")
+        self.sock = os.path.join(cc.RUN_DIR, "mpv.sock")
+        self.output = None  # indice dans MPV_OUTPUTS qui a marché
+        self.proc = None
+
+    def available(self):
+        return bool(self.bin)
+
+    def args(self, path, s, rot, out):
+        a = [self.bin, "--really-quiet", "--no-terminal", "--fullscreen", "--no-osc", "--osd-level=0",
+             "--no-input-default-bindings", "--input-vo-keyboard=no", "--cursor-autohide=always",
+             "--loop-file=inf", "--keep-open=no", "--input-ipc-server=" + self.sock,
+             "--mute=" + ("no" if s.get("video_sound") else "yes"),
+             "--audio-device=" + hdmi_audio_device(), "--video-rotate=%d" % (rot % 360),
+             "--panscan=" + ("1.0" if s.get("fit") == "cover" else "0.0")]
+        a += MPV_OUTPUTS[out] + os.environ.get("CADRE_MPV_OPTS", "").split()
+        return a + ["--", path]
+
+    def start(self, path, s, rot):
+        """Lance la vidéo. Renvoie None si c'est bon, sinon un message d'erreur."""
+        try:
+            os.unlink(self.sock)
+        except OSError:
+            pass
+        outs = [self.output] if self.output is not None else range(len(MPV_OUTPUTS))
+        err = "mpv absent"
+        for out in outs:
+            try:
+                self.proc = subprocess.Popen(self.args(path, s, rot, out), stdin=subprocess.DEVNULL,
+                                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            except OSError as e:
+                return "lecteur vidéo introuvable (%s)" % e
+            t0 = time.monotonic()
+            while time.monotonic() - t0 < 2.5 and self.proc.poll() is None:
+                time.sleep(0.1)
+            if self.proc.poll() is None:
+                if self.output is None:
+                    log("vidéo : sortie mpv %s" % " ".join(MPV_OUTPUTS[out]))
+                self.output = out
+                return None
+            err = (self.proc.stderr.read() or b"").decode("utf-8", "replace").strip()[-200:] \
+                or "mpv s'est arrêté (code %s)" % self.proc.returncode
+            log("vidéo : sortie %s impossible : %s" % (" ".join(MPV_OUTPUTS[out]), err))
+            self.proc = None
+            if self.output is not None:  # la sortie qui marchait ne marche plus : on réessaiera tout
+                self.output = None
+        return err
+
+    def running(self):
+        return self.proc is not None and self.proc.poll() is None
+
+    def command(self, *cmd):
+        """Commande mpv (JSON IPC) ; renvoie la réponse, ou None."""
+        try:
+            with socket.socket(socket.AF_UNIX) as c:
+                c.settimeout(1)
+                c.connect(self.sock)
+                c.sendall((json.dumps({"command": list(cmd)}) + "\n").encode())
+                buf = b""
+                while True:
+                    chunk = c.recv(4096)
+                    if not chunk:
+                        return None
+                    buf += chunk
+                    while b"\n" in buf:
+                        line, buf = buf.split(b"\n", 1)
+                        try:
+                            r = json.loads(line)
+                        except ValueError:
+                            continue
+                        if "error" in r:  # (les autres lignes sont des événements)
+                            return r
+        except (OSError, socket.timeout):
+            return None
+
+    def set(self, prop, value):
+        return self.command("set_property", prop, value)
+
+    def stop(self):
+        p, self.proc = self.proc, None
+        if p is None:
+            return
+        if p.poll() is None:
+            p.send_signal(signal.SIGTERM)
+            try:
+                p.wait(5)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait()
+
+
+def video_length(path):
+    try:
+        r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                            "-of", "default=nw=1:nk=1", path], capture_output=True, text=True, timeout=20)
+        return float(r.stdout.strip() or 0)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return 0.0
+
+
+def video_play_time(length, interval):
+    """Temps passé sur une vidéo : en entier, et une courte vidéo tourne en boucle
+    jusqu'à la durée choisie pour chaque photo (en finissant son tour)."""
+    if length <= 0:
+        return float(interval)
+    if length >= interval:
+        return length
+    return length * math.ceil(interval / length)
+
+
+def only_live_changes(old, new):
+    """Seuls des réglages applicables pendant la vidéo (le son…) ont changé ?"""
+    keys = set(old) | set(new)
+    return all(old.get(k) == new.get(k) for k in keys if k not in LIVE_KEYS)
+
+
+def play_video(backend, player, path, s, rot, st):
+    """Joue une vidéo jusqu'à sa fin (ou une commande). st : état partagé avec main()
+    (paused, settings_mtime, s, write_current). Renvoie (raison, donnée) :
+    "end", "next", "prev", ("show", photo), "settings", "sleep", "reload", "quit", ("error", msg)."""
+    interval = max(5, min(86400, int(s.get("interval", 15) or 15)))
+    target = video_play_time(video_length(path), interval)
+    backend.show(Image.new("RGB", backend.size))  # écran noir avant et après la vidéo
+    backend.release()
+    try:
+        err = player.start(path, s, rot)
+        if err:
+            return "error", err
+        if st["paused"]:
+            player.set("pause", False)
+        played, last = 0.0, time.monotonic()
+        while True:
+            heartbeat()
+            now = time.monotonic()
+            if not st["paused"]:
+                played += now - last
+            last = now
+            if not player.running():
+                return ("end", None) if played > 1 else ("error", "la vidéo s'est arrêtée")
+            if not st["paused"] and played >= target:
+                return "end", None
+            if backend.poll_quit():
+                return "quit", None
+            cmd = read_cmd()
+            if cmd in ("next", "prev"):
+                return cmd, None
+            if cmd and cmd.startswith("show:"):
+                req = parse_show(cmd)
+                if req:
+                    return "show", req
+            if cmd in ("pause", "resume", "toggle"):
+                st["paused"] = (cmd == "pause") or (cmd == "toggle" and not st["paused"])
+                player.set("pause", st["paused"])
+                st["write_current"]()
+            if cmd == "reload" and not os.path.exists(path):
+                return "reload", None  # vidéo supprimée ou masquée
+            try:
+                m = os.path.getmtime(cc.SETTINGS_FILE)
+            except OSError:
+                m = None
+            if m != st["settings_mtime"]:
+                new = cc.load_settings()
+                if not only_live_changes(st["s"], new):
+                    return "settings", None
+                st["settings_mtime"], st["s"] = m, new
+                player.set("mute", not new.get("video_sound"))
+            if should_sleep(st["s"], st.get("wake_until", 0)):
+                return "sleep", None
+            time.sleep(0.2)
+    finally:
+        player.stop()
+        backend.reacquire()
+
+
+# --------------------------------------------------------------------------
 def in_schedule(s, now=None):
     if not s.get("schedule_enabled"):
         return True
@@ -945,6 +1189,8 @@ def main():
     show_next = "next"
     requested = None  # photo demandée depuis l'interface web
     wake_until = 0  # réveil manuel pendant la veille du planning
+    player = VideoPlayer()
+    bad_videos = {}  # vidéo → heure de l'échec (pas de nouvel essai avant 10 min)
 
     while True:
         heartbeat()
@@ -996,7 +1242,7 @@ def main():
         rot = int(s.get("rotation", 0) or 0)
         size = logical_size(phys, rot)
         want = pair_orientation(s, size)  # photos affichées par deux (option)
-        frame = live = None
+        frame = live = vid = None
         if n == 0 and not requested:
             current = current2 = None
             frame = compose_welcome(size, s, 0)
@@ -1010,6 +1256,13 @@ def main():
                     break
                 path = os.path.join(cc.PHOTOS_DIR, p[0], p[1])
                 try:
+                    if cc.is_video(p[1]):
+                        if not player.available():
+                            raise RuntimeError("lecteur vidéo pas encore installé")
+                        if time.time() - bad_videos.get(path, -1e9) < 600:
+                            raise RuntimeError("vidéo illisible")
+                        current, current2, vid = p, None, path
+                        break
                     q = pl.partner(p, want) if want and photo_orientation(p) == want else None
                     if q:
                         try:
@@ -1037,9 +1290,45 @@ def main():
                     except OSError:
                         pass
                     show_next = "next"
-            if frame is None:
+            if frame is None and vid is None:
                 frame = compose_welcome(size, s, 0)
         show_next = "next"
+        if vid:
+            st = {"paused": paused, "settings_mtime": settings_mtime, "s": s, "wake_until": wake_until}
+
+            def write_current():
+                try:
+                    cc.write_json(cc.CURRENT_FILE, {
+                        "album": current[0], "photo": current[1], "album2": None, "photo2": None,
+                        "video": True, "paused": st["paused"], "since": time.time(), "count": n,
+                        "interval": s.get("interval")})
+                except OSError:
+                    pass
+            st["write_current"] = write_current
+            write_current()
+            why, data = play_video(backend, player, vid, s, rot, st)
+            paused, settings_mtime, s = st["paused"], st["settings_mtime"], st["s"]
+            prev_frame = Image.new("RGB", phys)  # l'écran est noir après la vidéo
+            if why == "quit":
+                return
+            if why == "error":
+                log("vidéo ignorée %s : %s" % (vid, data))
+                bad_videos[vid] = time.time()
+                bad = cc.read_json(os.path.join(cc.RUN_DIR, "errors.json"), {}) or {}
+                bad["%s/%s" % current] = ("vidéo : %s" % data)[:200]
+                try:
+                    cc.write_json(os.path.join(cc.RUN_DIR, "errors.json"), bad)
+                except OSError:
+                    pass
+                time.sleep(1)
+            elif why == "prev":
+                show_next = "prev"
+            elif why == "show":
+                requested = data
+            frames += 1
+            if args.max_frames and frames >= args.max_frames:
+                return
+            continue
         frame = to_physical(frame, rot)
         if s.get("transition") == "fade" and prev_frame is not None and prev_frame.size == frame.size:
             backend.fade(prev_frame, frame, 1.0)
@@ -1103,7 +1392,10 @@ def main():
                 if n == 0:
                     break
             if os.path.exists(cc.SETTINGS_FILE) and os.path.getmtime(cc.SETTINGS_FILE) != settings_mtime:
-                break  # réglage modifié : effet immédiat
+                new = cc.load_settings()
+                if not only_live_changes(s, new):
+                    break  # réglage modifié : effet immédiat
+                settings_mtime, s = os.path.getmtime(cc.SETTINGS_FILE), new  # son des vidéos : rien à redessiner
             if n == 0 and time.time() - last_scan > 5:
                 last_scan = time.time()
                 n = pl.scan(s)

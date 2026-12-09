@@ -66,6 +66,16 @@
     </div>
   </section>
 
+  <section class="sect" id="videos">
+    <div class="sect-head"><h2>Vidéos</h2><p>Les vidéos passent dans le diaporama comme les photos : en entier, et en boucle jusqu'à la durée d'une photo si elles sont plus courtes. Elles passent toujours seules, sans heure ni QR code par-dessus.</p></div>
+    <div class="sect-body">
+      {{ switch('video_sound', s.video_sound, "Son des vidéos", "Par le haut-parleur de l'écran (HDMI). Se coupe aussi d'un geste avec le bouton haut-parleur de la page Photos.") }}
+      <div class="lab">Durée maximale d'une vidéo</div>
+      <div style="margin-bottom:6px">{{ seg('video_max', s.video_max, [(30, '30 s'), (60, '1 min'), (120, '2 min'), (300, '5 min')]) }}</div>
+      <p class="aide">Les vidéos plus longues sont coupées à leur arrivée sur le cadre. Celles d'iPhone ou en 4K sont converties pour l'écran du cadre : comptez quelques minutes par minute de vidéo sur un Pi Zero 2 W.</p>
+    </div>
+  </section>
+
   <section class="sect">
     <div class="sect-head"><h2>Heure et dates</h2><p>Affichées par-dessus les photos : l'heure, la date du jour et la date de chaque photo. Chacune a ses propres réglages. L'aperçu est approximatif.</p></div>
     <div class="sect-body">

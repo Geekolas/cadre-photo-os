@@ -155,6 +155,8 @@ button.small, .btn.small { min-height: 32px; padding: 4px 12px; font-size: 13px;
 .cadre img { flex: 1; min-width: 0; width: 100%; height: 100%; object-fit: cover; display: block; cursor: zoom-in; background: #c9c4ba; }
 .cadre .vide { flex: 1; display: grid; place-items: center; color: #6b6458; font-size: 13px; text-align: center; padding: 8px; }
 .cadre .badge { position: absolute; top: -8px; right: -8px; background: var(--encre); color: var(--papier); font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 99px; }
+.cadre .badge-video { right: auto; left: -8px; display: inline-flex; align-items: center; gap: 4px; background: var(--accent); color: var(--sur-accent); }
+.cadre .badge-video svg.i { width: 14px; height: 14px; }
 .scene h2 { font-size: 13px; color: var(--gris); font-weight: 400; margin-bottom: 2px; }
 .scene .titre { margin-bottom: 4px; overflow-wrap: anywhere; }
 .scene .etat { color: var(--gris); margin-bottom: 16px; }
@@ -163,6 +165,8 @@ button.small, .btn.small { min-height: 32px; padding: 4px 12px; font-size: 13px;
 .lecteur .rond.fort { width: 56px; height: 56px; background: var(--accent); border-color: var(--accent); color: var(--sur-accent); }
 .lecteur .rond.fort svg.i { width: 24px; height: 24px; }
 .lecteur .sep { flex: 0 0 8px; }
+.lecteur .rond.son { color: var(--gris); }
+.lecteur .rond.son.actif { color: var(--accent); border-color: var(--accent); }
 @media (max-width: 640px) {
   .scene { grid-template-columns: 1fr; justify-items: center; text-align: center; padding: 20px 16px; gap: 16px; }
   .cadre { width: min(100%, 250px); }
@@ -207,6 +211,13 @@ button.small, .btn.small { min-height: 32px; padding: 4px 12px; font-size: 13px;
 .vide-album b { color: var(--encre); font-size: 16px; }
 .envoi { display: flex; align-items: center; gap: 12px; padding: 12px 16px; background: var(--papier); border: 1px solid var(--filet); border-radius: var(--r); margin-bottom: 16px; font-size: 14px; }
 progress { flex: 1; height: 8px; accent-color: var(--accent); }
+/* vidéos en préparation sur le cadre */
+.videos-attente { padding: 12px 16px; background: var(--papier); border: 1px solid var(--filet); border-radius: var(--r); margin-bottom: 16px; font-size: 14px; display: grid; gap: 8px; }
+.videos-attente .va { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.videos-attente .va span { overflow-wrap: anywhere; }
+.videos-attente .va progress { flex: 1 1 120px; }
+.videos-attente .va svg.i { color: var(--accent); flex: none; }
+.videos-attente p { margin: 0; }
 
 /* ---------- Grille de photos ---------- */
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
@@ -221,6 +232,10 @@ figure.sel { box-shadow: inset 0 0 0 3px var(--accent); }
 figure.sel img { transform: scale(.88); border-radius: 4px; }
 figure.sel::after { content: ""; position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; border-radius: 50%; background: var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12l5 5 9-10'/%3E%3C/svg%3E") center/16px no-repeat; border: 2px solid #fff; }
 figure.sel .pick { display: none; }
+figure .joue { position: absolute; left: 50%; top: 50%; width: 40px; height: 40px; margin: -20px 0 0 -20px; border-radius: 50%; display: grid; place-items: center;
+  background: rgb(0 0 0 / .5); color: #fff; pointer-events: none; box-shadow: 0 0 0 2px rgb(255 255 255 / .85); }
+figure .joue svg.i { width: 18px; height: 18px; margin-left: 2px; }
+figure.sel .joue { display: none; }
 .vide-grille { color: var(--gris); padding: 24px 0; }
 
 /* barre de sélection : collée en bas, au-dessus des onglets sur téléphone */
@@ -243,6 +258,7 @@ figure.sel .pick { display: none; }
 .viewer button.primary { background: #fff; border-color: #fff; color: #111; }
 .vstage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; position: relative; }
 .vstage img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.vstage video { width: 100%; height: 100%; object-fit: contain; background: #000; }
 .vnav { position: absolute; top: 50%; transform: translateY(-50%); width: 48px; height: 64px; padding: 0; background: rgb(0 0 0 / .45) !important; border: 0 !important; z-index: 1; }
 .vnav svg.i { width: 28px; height: 28px; }
 #v-prev { left: 8px; } #v-next { right: 8px; }

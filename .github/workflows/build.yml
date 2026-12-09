@@ -26,8 +26,10 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install flask pillow qrcode numpy
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - run: python tests/test_cadre.py
       - run: python tests/test_recevoir.py
+      - run: python tests/test_video.py
 
   image:
     needs: tests

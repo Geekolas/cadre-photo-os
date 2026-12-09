@@ -16,6 +16,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import cadre_common as cc  # noqa: E402
 import recevoir  # noqa: E402
+import video  # noqa: E402
 
 from flask import (Flask, abort, flash, g, jsonify, redirect, render_template,  # noqa: E402
                    request, send_from_directory, session, url_for)
@@ -42,9 +43,12 @@ ON_DEVICE = os.environ.get("CADRE_ON_DEVICE", "0") == "1"
 
 cc.ensure_dirs()
 os.makedirs(INCOMING, exist_ok=True)
+if ON_DEVICE:
+    # fichiers envoyés (vidéos de plusieurs centaines de Mo) : sur la carte SD, pas en mémoire
+    tempfile.tempdir = INCOMING
 
 app = Flask(__name__)
-app.config["MAX_CONTENT_LENGTH"] = 80 * 1024 * 1024  # 80 Mo par photo
+app.config["MAX_CONTENT_LENGTH"] = 600 * 1024 * 1024  # 600 Mo par fichier (vidéos)
 
 
 def _secret():
@@ -380,6 +384,12 @@ def reglages():
         except ValueError:
             s["rotation"] = 0
         s["pair_photos"] = bool(f.get("pair_photos"))
+        s["video_sound"] = bool(f.get("video_sound"))
+        try:
+            vm = int(f.get("video_max", s.get("video_max", 60)))
+            s["video_max"] = vm if vm in cc.VIDEO_MAX_CHOICES else 60
+        except ValueError:
+            pass
         s["albums"] = [a for a in f.getlist("albums") if a in cc.list_albums()]
         _text_settings(s, f)
         s["event_mode"] = bool(f.get("event_mode"))
@@ -825,8 +835,11 @@ def thumb(album, name):
         src = os.path.join(cc.PHOTOS_DIR, album, name)
         if not os.path.exists(src):
             abort(404)
-        make_thumb(src, os.path.join(tdir, name))
-    resp = send_from_directory(tdir, name)
+        try:
+            make_thumb(src, os.path.join(tdir, name))
+        except Exception:
+            abort(404)  # vidéo sans vignette (ffmpeg pas encore installé…)
+    resp = send_from_directory(tdir, name, mimetype="image/jpeg")
     resp.headers["Cache-Control"] = "max-age=86400"
     return resp
 
@@ -842,14 +855,22 @@ def hidden_thumb(album, name):
         abort(404)
     tdir = os.path.join(cc.THUMBS_DIR, ".masquees", album)
     if not os.path.exists(os.path.join(tdir, name)):
-        make_thumb(src, os.path.join(tdir, name))
-    resp = send_from_directory(tdir, name)
+        try:
+            make_thumb(src, os.path.join(tdir, name))
+        except Exception:
+            abort(404)
+    resp = send_from_directory(tdir, name, mimetype="image/jpeg")
     resp.headers["Cache-Control"] = "max-age=86400"
     return resp
 
 
 def make_thumb(src, dst):
+    """Vignette JPEG (enregistrée sous le nom du fichier d'origine, même pour une vidéo)."""
     os.makedirs(os.path.dirname(dst), exist_ok=True)
+    if cc.is_video(src) or video.is_video_upload(src):
+        if not video.poster(src, dst):
+            raise ValueError("vignette de la vidéo impossible")
+        return
     im = Image.open(src)
     im.draft("RGB", (400, 400))
     im = im.convert("RGB")
@@ -871,6 +892,18 @@ def _exif_date(im):
     return None
 
 
+def _is_video_file(path):
+    """Vidéo d'après son contenu (fichier envoyé sans extension ni type)."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(16)
+    except OSError:
+        return False
+    if head[4:8] == b"ftyp":  # MP4 / MOV / 3GP… mais pas les photos HEIC
+        return head[8:12] not in (b"heic", b"heix", b"mif1", b"msf1", b"heim", b"hevc", b"avif")
+    return head[:4] == b"\x1aE\xdf\xa3"  # Matroska / WebM
+
+
 def _is_heic(path, filename):
     if filename.lower().endswith((".heic", ".heif")):
         return True
@@ -882,16 +915,27 @@ def _is_heic(path, filename):
         return False
 
 
-def process_upload(fs, album, stem=None):
+class Queued(str):
+    """Vidéo reçue, mise en attente de préparation (voir video.py) : pas encore dans l'album."""
+
+
+def process_upload(fs, album, stem=None, owner=None, show=False):
     """Enregistre une photo : orientation EXIF appliquée, redimensionnée pour l'écran,
     métadonnées (GPS compris) supprimées, nom préfixé par la date de prise de vue.
-    stem remplace le nom d'origine (« ~légende » pour une photo avec légende)."""
+    stem remplace le nom d'origine (« ~légende » pour une photo avec légende).
+    Une vidéo est mise en attente de préparation : renvoie alors Queued(nom d'origine)."""
     orig = fs.filename or "photo"
     fd, tmp = tempfile.mkstemp(dir=INCOMING)
     os.close(fd)
     conv = None
     try:
         fs.save(tmp)
+        if video.is_video_upload(orig, getattr(fs, "mimetype", None)) or _is_video_file(tmp):
+            size = os.path.getsize(tmp)
+            if shutil.disk_usage(cc.DATA_DIR).free < size + 200 * 1024 * 1024:
+                raise ValueError("carte SD pleine")
+            video.enqueue(tmp, orig, album, owner, stem=stem, show=show)
+            return Queued(orig)
         src = tmp
         if _is_heic(tmp, orig) and not HAVE_HEIF:
             conv = tmp + ".jpg"
@@ -965,14 +1009,18 @@ def _import_received(data, filename, album, entry, caption=""):
     album = cc.safe_name(album) or cc.DEFAULT_ALBUM
     os.makedirs(os.path.join(cc.PHOTOS_DIR, album), exist_ok=True)
     caption = " ".join((caption or "").split())
-    name = process_upload(_Received(data, filename), album, stem=("~" + caption) if caption else None)
     acc = entry.get("account")
     owner = acc if acc and acc in load_users() else "recu:" + (clean_name(entry.get("name")) or "?")
+    name = process_upload(_Received(data, filename), album, stem=("~" + caption) if caption else None,
+                          owner=owner, show=bool(recevoir.load().get("show_now")))
+    if isinstance(name, Queued):
+        return name  # vidéo : rangée dans l'album (et affichée) une fois prête
     _update_owners(lambda o: o.__setitem__(album + "/" + name, owner))
     return name
 
 
 def _notify_received(album, names):
+    names = [n for n in names if not isinstance(n, Queued)]
     if names and recevoir.load().get("show_now"):
         _poke("show:" + json.dumps([album, names[0]]))  # affichée tout de suite
     else:
@@ -987,16 +1035,38 @@ def api_upload():
     if me["guest"] and album not in guest_albums():
         return jsonify(error="album non ouvert aux invités"), 403
     os.makedirs(os.path.join(cc.PHOTOS_DIR, album), exist_ok=True)
-    ok, errors = [], []
+    ok, queued, errors = [], [], []
     for fs in request.files.getlist("photos"):
         try:
-            name = process_upload(fs, album)
+            name = process_upload(fs, album, owner=me["key"])
+            if isinstance(name, Queued):
+                queued.append(str(name))
+                continue
             _update_owners(lambda o: o.__setitem__(album + "/" + name, me["key"]))
             ok.append(name)
         except Exception as e:
             errors.append({"file": fs.filename, "error": str(e)[:200]})
     _poke()
-    return jsonify(ok=ok, errors=errors), (200 if ok or not errors else 400)
+    return jsonify(ok=ok, queued=queued, errors=errors), (200 if ok or queued or not errors else 400)
+
+
+def _video_ready(album, name, job):
+    """Une vidéo vient d'être préparée (fil de video.py) : à son auteur, et à l'écran."""
+    if job.get("owner"):
+        _update_owners(lambda o: o.__setitem__(album + "/" + name, job["owner"]))
+    _poke("show:" + json.dumps([album, name]) if job.get("show") else "reload")
+
+
+@app.route("/api/videos")
+@login_required
+def api_videos():
+    """Vidéos en cours de préparation (pour la galerie)."""
+    album = request.args.get("album")
+    if album is not None:
+        album = _album_or_404(album)
+    elif current_user()["guest"]:
+        abort(403)
+    return jsonify(video.view(album))
 
 
 @app.route("/api/photos", methods=["POST"])
@@ -1198,6 +1268,7 @@ def api_now():
     if not me["guest"] and request.args.get("t"):
         _sync_clock(request.args.get("t"))
     cur = _display_state(cur)
+    cur["sound"] = bool(cc.load_settings().get("video_sound"))
     if me["guest"]:
         # un invité ne voit pas les photos des albums qui ne lui sont pas ouverts
         for a, p in (("album", "photo"), ("album2", "photo2")):
@@ -1233,6 +1304,12 @@ def api_control():
             return jsonify(error="photo introuvable"), 404
         _poke("show:" + json.dumps([album, name]))
         return jsonify(ok=True)
+    if cmd == "sound":
+        # son des vidéos (tout compte connecté, comme pause) ; l'afficheur l'applique tout de suite
+        s = cc.load_settings()
+        s["video_sound"] = bool(d.get("on"))
+        cc.save_settings(s)
+        return jsonify(ok=True, sound=s["video_sound"])
     if cmd not in ("next", "prev", "pause", "resume", "toggle", "reload"):
         return jsonify(error="commande inconnue"), 400
     _poke(cmd)
@@ -1365,6 +1442,11 @@ def caption(n):
     return cc.caption_from_name(n)
 
 
+@app.template_test("video")
+def is_video(n):
+    return cc.is_video(n)
+
+
 def _sync_system():
     """Wi-Fi et heure : les scripts système suivent les mises à jour par internet."""
     try:
@@ -1381,6 +1463,7 @@ if __name__ == "__main__":
     if ON_DEVICE:
         threading.Thread(target=_sync_system, daemon=True).start()
     recevoir.start(_import_received, _notify_received)
+    video.start(_video_ready)
     port = int(os.environ.get("CADRE_PORT", "80"))
     try:
         from waitress import serve
