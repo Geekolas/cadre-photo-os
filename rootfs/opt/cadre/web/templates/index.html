@@ -54,6 +54,7 @@
     <div class="menu-liste">
       {% if photos %}<button onclick="selAll()">{{ 'Tout sélectionner' if me.admin else 'Sélectionner mes photos' }}</button>{% endif %}
       {% if me.admin %}
+      {% if photos %}<a href="/export.zip?album={{ album|urlencode }}" download>Télécharger l'album (ZIP)</a>{% endif %}
       <button onclick="renameAlbum()">Renommer l'album</button>
       <button class="danger" onclick="delAlbum()">Supprimer l'album</button>
       {% endif %}

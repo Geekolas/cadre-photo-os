@@ -12,14 +12,17 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
+import zipfile
+from urllib.parse import quote
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import cadre_common as cc  # noqa: E402
 import recevoir  # noqa: E402
 import video  # noqa: E402
 
-from flask import (Flask, abort, flash, g, jsonify, redirect, render_template,  # noqa: E402
-                   request, send_from_directory, session, url_for)
+from flask import (Flask, Response, abort, flash, g, jsonify, redirect, render_template,  # noqa: E402
+                   request, stream_with_context, send_from_directory, session, url_for)
 from PIL import Image, ImageOps  # noqa: E402
 from werkzeug.security import check_password_hash, generate_password_hash  # noqa: E402
 
@@ -574,6 +577,102 @@ def systeme():
                            rec=recevoir.public_view(), albums=cc.list_albums(),
                            accounts=sorted(((k, u["name"]) for k, u in load_users().items()),
                                            key=lambda a: a[1].casefold()))
+
+
+# --------------------------------------------------------------------------
+# Export des photos et vidéos (ZIP envoyé au fil de l'eau, réservé à l'admin)
+# --------------------------------------------------------------------------
+EXPORT_CHUNK = 256 * 1024  # mémoire utilisée par l'export : quelques centaines de Ko
+
+
+def original_path(album, name, hidden=False):
+    """Fichier à exporter pour une photo. Aujourd'hui seul le fichier de l'album existe
+    (réduit à l'import pour l'écran) : si un jour l'original est gardé, c'est ici qu'il
+    faudra le renvoyer."""
+    return os.path.join(cc.HIDDEN_DIR if hidden else cc.PHOTOS_DIR, album, name)
+
+
+def export_entries(albums):
+    """(chemin dans le ZIP, fichier) pour chaque photo et vidéo des albums, masquées
+    comprises (rangées dans « Album/Masquées/ »)."""
+    hidden = cc.list_hidden()
+    for a in albums:
+        for n, sub, h in ([(n, "", False) for n in cc.list_photos(a)]
+                          + [(n, "Masquées/", True) for n in hidden.get(a, [])]):
+            src = original_path(a, n, hidden=h)
+            # même nom que dans l'album, avec l'extension de l'original
+            arc = "%s/%s%s%s" % (a, sub, os.path.splitext(n)[0], os.path.splitext(src)[1].lower() or ".jpg")
+            yield arc, src
+
+
+class _ZipPipe:
+    """Fichier en écriture seule, sans retour arrière : zipfile y écrit, le serveur
+    envoie au navigateur ce qui s'y est accumulé. Rien n'est écrit sur la carte SD."""
+    def __init__(self):
+        self.buf, self.pos = [], 0
+
+    def write(self, b):
+        self.buf.append(bytes(b))
+        self.pos += len(b)
+        return len(b)
+
+    def tell(self):
+        return self.pos
+
+    def flush(self):
+        pass
+
+    def take(self):
+        out, self.buf = b"".join(self.buf), []
+        return out
+
+
+def zip_stream(entries):
+    """Génère le ZIP morceau par morceau (photos et vidéos déjà compressées : stockées
+    telles quelles, sans recompression, pour ménager le processeur du Pi)."""
+    pipe = _ZipPipe()
+    with zipfile.ZipFile(pipe, "w", zipfile.ZIP_STORED, allowZip64=True) as zf:
+        for arc, src in entries:
+            try:
+                st = os.stat(src)
+                f = open(src, "rb")
+            except OSError:
+                continue  # supprimée entre-temps
+            with f:
+                zi = zipfile.ZipInfo(unicodedata.normalize("NFC", arc),
+                                     time.localtime(max(st.st_mtime, 315532800))[:6])
+                zi.compress_type = zipfile.ZIP_STORED
+                zi.external_attr = 0o644 << 16
+                with zf.open(zi, "w", force_zip64=st.st_size > 2**31) as out:
+                    while True:
+                        b = f.read(EXPORT_CHUNK)
+                        if not b:
+                            break
+                        out.write(b)
+                        yield pipe.take()
+            yield pipe.take()
+    yield pipe.take()
+
+
+@app.route("/export.zip")
+@admin_required
+def export_zip():
+    album = request.args.get("album") or ""
+    if album:
+        album = cc.safe_name(album)
+        if album not in cc.list_albums():
+            abort(404)
+        albums, nom = [album], album
+    else:
+        albums, nom = cc.list_albums(), "photos"
+    fname = "cadre-%s-%s.zip" % (nom, time.strftime("%Y-%m-%d"))
+    ascii_name = unicodedata.normalize("NFKD", fname).encode("ascii", "ignore").decode() or "cadre.zip"
+    resp = Response(stream_with_context(zip_stream(export_entries(albums))), mimetype="application/zip")
+    resp.headers["Content-Disposition"] = "attachment; filename=\"%s\"; filename*=UTF-8''%s" % (
+        ascii_name.replace('"', ""), quote(fname))
+    resp.headers["Cache-Control"] = "no-store"
+    resp.headers["X-Accel-Buffering"] = "no"
+    return resp
 
 
 # --------------------------------------------------------------------------
