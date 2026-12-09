@@ -395,6 +395,8 @@ def reglages():
             s["video_max"] = vm if vm in cc.VIDEO_MAX_CHOICES else 60
         except ValueError:
             pass
+        if f.get("video_repeat") in cc.VIDEO_REPEAT_CHOICES:
+            s["video_repeat"] = f.get("video_repeat")
         s["albums"] = [a for a in f.getlist("albums") if a in cc.list_albums()]
         _text_settings(s, f)
         s["event_mode"] = bool(f.get("event_mode"))

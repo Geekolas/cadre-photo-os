@@ -939,7 +939,7 @@ MPV_OUTPUTS = [
     ["--vo=drm", "--hwdec=v4l2m2m-copy"],
 ]
 # réglages qui ne demandent pas de quitter la vidéo en cours
-LIVE_KEYS = ("video_sound", "video_max", "transition", "transition_speed")
+LIVE_KEYS = ("video_sound", "video_max", "video_repeat", "transition", "transition_speed")
 
 
 def hdmi_audio_device():
@@ -1016,7 +1016,8 @@ class VideoPlayer:
     def args(self, path, s, rot, out):
         a = [self.bin, "--really-quiet", "--no-terminal", "--fullscreen", "--no-osc", "--osd-level=0",
              "--no-input-default-bindings", "--input-vo-keyboard=no", "--cursor-autohide=always",
-             "--loop-file=inf", "--keep-open=no", "--input-ipc-server=" + self.sock,
+             "--loop-file=no", "--keep-open=yes",  # à la fin : arrêt sur la dernière image
+             "--input-ipc-server=" + self.sock,
              "--mute=" + ("no" if s.get("video_sound") else "yes"),
              "--audio-device=" + hdmi_audio_device(), "--video-rotate=%d" % (rot % 360),
              "--panscan=" + ("1.0" if s.get("fit") == "cover" else "0.0"),
@@ -1132,14 +1133,22 @@ def video_length(path):
         return 0.0
 
 
-def video_play_time(length, interval):
-    """Temps passé sur une vidéo : en entier, et une courte vidéo tourne en boucle
-    jusqu'à la durée choisie pour chaque photo (en finissant son tour)."""
+def video_plays(length, interval, repeat):
+    """Nombre de passages d'une vidéo (réglage « Répétition » d'Affichage) : 1, 2 ou 3
+    fois, ou « photo » : en boucle jusqu'à la durée d'une photo (en finissant son tour)."""
+    if repeat == "photo":
+        return max(1, math.ceil(interval / length)) if length > 0 else 1
+    try:
+        return max(1, min(10, int(repeat)))
+    except (TypeError, ValueError):
+        return 1
+
+
+def video_play_time(length, interval, repeat="1"):
+    """Temps passé sur une vidéo : sa propre durée, autant de fois que réglé."""
     if length <= 0:
-        return float(interval)
-    if length >= interval:
-        return length
-    return length * math.ceil(interval / length)
+        return float(interval)  # durée inconnue : comme une photo
+    return length * video_plays(length, interval, repeat)
 
 
 def only_live_changes(old, new):
@@ -1153,7 +1162,9 @@ def play_video(backend, player, path, s, rot, st):
     (paused, settings_mtime, s, write_current). Renvoie (raison, donnée) :
     "end", "next", "prev", ("show", photo), "settings", "sleep", "reload", "quit", ("error", msg)."""
     interval = max(5, min(86400, int(s.get("interval", 15) or 15)))
-    target = video_play_time(video_length(path), interval)
+    length = video_length(path)
+    plays = video_plays(length, interval, s.get("video_repeat"))
+    target = video_play_time(length, interval, s.get("video_repeat"))
     kind, dur = transition_for(s)  # écran noir avant et après la vidéo
     backend.present(Scene(Image.new("RGB", backend.size), rot=rot), kind, dur)
     backend.release()
@@ -1163,7 +1174,7 @@ def play_video(backend, player, path, s, rot, st):
             return "error", err
         if st["paused"]:
             player.set("pause", False)
-        played, last = 0.0, time.monotonic()
+        played, last, done = 0.0, time.monotonic(), 0
         while True:
             heartbeat()
             now = time.monotonic()
@@ -1175,7 +1186,16 @@ def play_video(backend, player, path, s, rot, st):
                 if rc == 0 and played > 1:
                     return "end", None
                 return "error", player.log_tail() or "la vidéo s'est arrêtée (code %s)" % rc
-            if not st["paused"] and played >= target:
+            # fin de la vidéo (mpv arrêté sur la dernière image) : encore un tour, ou la suite
+            eof = player.command("get_property", "eof-reached")
+            if eof is not None and eof.get("data") is True and not st["paused"]:
+                done += 1
+                if done >= plays:
+                    return "end", None
+                player.command("seek", 0, "absolute")
+                player.set("pause", False)
+            # sans réponse de mpv : d'après l'horloge (avec une marge pour son démarrage)
+            if not st["paused"] and played >= target + (2 if eof is not None else 0):
                 return "end", None
             if backend.poll_quit():
                 return "quit", None

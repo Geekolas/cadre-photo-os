@@ -35,7 +35,8 @@ VIDEO_EXT = (".mp4",)
 MEDIA_EXT = IMAGE_EXT + VIDEO_EXT
 # vidéos acceptées à la réception (converties si besoin)
 VIDEO_IN_EXT = (".mp4", ".mov", ".m4v", ".3gp", ".mkv", ".webm", ".avi", ".mts", ".m2ts", ".mpg", ".mpeg")
-VIDEO_MAX_CHOICES = (30, 60, 120, 300)  # durée maximale gardée d'une vidéo (secondes)
+VIDEO_MAX_CHOICES = (30, 60, 120, 300)
+VIDEO_REPEAT_CHOICES = ("1", "2", "3", "photo")  # durée maximale gardée d'une vidéo (secondes)
 DEFAULT_ALBUM = "Général"
 
 DEFAULT_SETTINGS = {
@@ -51,6 +52,7 @@ DEFAULT_SETTINGS = {
     "albums": [],               # [] = tous les albums
     "video_sound": False,       # son des vidéos (coupé par défaut)
     "video_max": 60,            # durée maximale gardée d'une vidéo reçue (secondes)
+    "video_repeat": "1",        # passages d'une vidéo : 1, 2, 3 ou photo (en boucle jusqu'à la durée d'une photo)
     # heure et date de l'écran : deux éléments indépendants, chacun avec sa
     # position, sa taille, sa police, sa graisse, sa couleur et son effet
     "show_time": False,
