@@ -117,7 +117,7 @@ let NOW = {};
 const vign = (a, p) => "/vignette/" + encodeURIComponent(a) + "/" + encodeURIComponent(p);
 async function refreshNow() {
   try {
-    const r = await fetch("/api/now"); const j = await r.json(); NOW = j; updState();
+    const r = await fetch("/api/now?t=" + Date.now()); const j = await r.json(); NOW = j; updState();
     const img = $("now-img"), img2 = $("now-img2");
     img.hidden = !j.photo; img2.hidden = !(j.photo && j.photo2); $("now-vide").hidden = !!j.photo;
     if (j.photo) img.src = vign(j.album, j.photo);
@@ -127,6 +127,18 @@ async function refreshNow() {
     $("now-txt").textContent = j.photo
       ? (j.count ? j.count + " photo" + (j.count > 1 ? "s" : "") + " en diffusion" : "") + (j.paused ? ", diaporama en pause" : "")
       : j.private ? "Une photo d'un album qui ne vous est pas ouvert est à l'écran." : "Le cadre affiche son écran d'accueil.";
+    if (j.stalled) {
+      $("now-vide").textContent = "Écran arrêté";
+      $("now-titre").textContent = "L'écran ne répond pas";
+      $("now-txt").textContent = j.display_error
+        ? "Aucun écran détecté : vérifiez qu'il est allumé et branché, puis redémarrez le cadre (Système)."
+        : "L'affichage s'est arrêté. Essayez « Relancer l'affichage » ou « Redémarrer » dans Système.";
+    } else if (j.sleeping) {
+      $("now-vide").textContent = "Écran en veille";
+      $("now-titre").textContent = "Écran en veille";
+      $("now-txt").textContent = "Il est " + j.clock + " pour le cadre : il se rallumera à " + j.wake_at
+        + ". Touchez ‹, › ou ⏯ pour le rallumer maintenant (30 min).";
+    }
     $("now-pause").hidden = !j.paused;
     const pp = $("pp"), lab = j.paused ? "Reprendre le diaporama" : "Mettre en pause";
     pp.innerHTML = '<svg class="i"><use href="#i-' + (j.paused ? "lecture" : "pause") + '"/></svg>';

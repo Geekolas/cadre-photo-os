@@ -168,6 +168,55 @@ def test_slideshow_run():
     print("ok slideshow")
 
 
+def test_veille_heure_incertaine():
+    """Sans internet, l'heure du cadre peut être fausse : pas de veille du planning
+    (écran noir et boutons sans effet) tant qu'elle n'est pas sûre ; pendant la veille,
+    les boutons rallument l'écran et l'interface sait que l'écran dort."""
+    import datetime
+    import time
+    saved = cc.read_json(cc.SETTINGS_FILE)
+    h = datetime.datetime.now()
+    on, off = (h + datetime.timedelta(hours=2)).strftime("%H:00"), (h + datetime.timedelta(hours=3)).strftime("%H:00")
+    s = dict(cc.load_settings(), schedule_enabled=True, schedule_on=on, schedule_off=off)
+    cc.save_settings(s)
+    assert not slideshow.in_schedule(s)
+    script = os.path.join(ROOT, "rootfs/opt/cadre/slideshow.py")
+    for f in (cc.CURRENT_FILE, cc.CMD_FILE):
+        if os.path.exists(f):
+            os.unlink(f)
+    # heure pas sûre : le diaporama tourne malgré le planning
+    out = os.path.join(TMP, "frames-heure")
+    r = subprocess.run([sys.executable, script, "--test-output", out, "--max-frames", "1"],
+                       env=dict(os.environ, CADRE_CLOCK_SYNC="0"), timeout=60)
+    assert r.returncode == 0 and len(os.listdir(out)) == 1
+    assert not cc.read_json(cc.CURRENT_FILE).get("sleeping")
+    assert os.path.exists(cc.ALIVE_FILE)
+    # heure sûre : veille, signalée à l'interface, puis réveil par un bouton
+    os.unlink(cc.CURRENT_FILE)
+    out = os.path.join(TMP, "frames-veille")
+    p = subprocess.Popen([sys.executable, script, "--test-output", out, "--max-frames", "1"],
+                         env=dict(os.environ, CADRE_CLOCK_SYNC="1"))
+    try:
+        for _ in range(100):
+            if (cc.read_json(cc.CURRENT_FILE, {}) or {}).get("sleeping"):
+                break
+            time.sleep(0.1)
+        cur = cc.read_json(cc.CURRENT_FILE)
+        assert cur["sleeping"] and cur["wake_at"] == on, cur
+        assert len(os.listdir(out)) == 1  # image noire seulement
+        cc.atomic_write(cc.CMD_FILE, "next")
+        assert p.wait(timeout=30) == 0
+    finally:
+        p.kill()
+    assert len(os.listdir(out)) == 2
+    assert not cc.read_json(cc.CURRENT_FILE).get("sleeping")
+    if saved is None:
+        os.unlink(cc.SETTINGS_FILE)
+    else:
+        cc.write_json(cc.SETTINGS_FILE, saved)
+    print("ok veille et heure incertaine")
+
+
 def test_web():
     import app as webapp
     c = webapp.app.test_client()
@@ -206,6 +255,19 @@ def test_web():
     assert s["interval"] == 120 and s["rotation"] == 90 and s["albums"] == ["Vacances 2026"]
     assert c.get("/systeme").status_code == 200
     assert c.post("/api/control", json={"cmd": "next"}, headers=H).status_code == 200
+    # sur le cadre : afficheur arrêté (pas de signe de vie) ou sans écran → l'accueil le dit
+    webapp.ON_DEVICE = True
+    try:
+        if os.path.exists(cc.ALIVE_FILE):
+            os.unlink(cc.ALIVE_FILE)
+        assert webapp._display_state({"photo": "x"})["stalled"]
+        open(cc.ALIVE_FILE, "w").write("1")
+        assert webapp._display_state({"photo": "x"}) == {"photo": "x"}
+        cc.write_json(cc.DISPLAY_ERROR_FILE, {"error": "aucune sortie d'affichage"})
+        assert webapp._display_state({})["display_error"]
+        os.unlink(cc.DISPLAY_ERROR_FILE)
+    finally:
+        webapp.ON_DEVICE = False
     assert open(cc.CMD_FILE).read() == "next"
     r = c.post("/api/control", json={"cmd": "show", "album": "Vacances 2026", "photo": name}, headers=H)
     assert r.status_code == 200, r.data
@@ -842,6 +904,7 @@ if __name__ == "__main__":
         test_playlist()
         test_pair()
         test_slideshow_run()
+        test_veille_heure_incertaine()
         test_web()
         test_users()
         test_invite()

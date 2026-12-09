@@ -528,6 +528,18 @@ def _current_wifi():
     return None
 
 
+def _journal(n=80):
+    """Derniers messages de l'afficheur, du Wi-Fi et du démarrage (dépannage)."""
+    if not ON_DEVICE:
+        return ""
+    try:
+        return subprocess.run(["journalctl", "-u", "cadre-slideshow", "-u", "cadre-network",
+                               "-u", "cadre-boot", "-n", str(n), "--no-pager", "-o", "short"],
+                              capture_output=True, text=True, timeout=10).stdout
+    except Exception:
+        return ""
+
+
 @app.route("/systeme")
 @admin_required
 def systeme():
@@ -542,7 +554,8 @@ def systeme():
     except Exception:
         ips = []
     errors = cc.read_json(os.path.join(cc.RUN_DIR, "errors.json"), {}) or {}
-    return render_template("systeme.html", free=du.free, total=du.total, n=n, tz=tz,
+    clock = {"now": time.strftime("%d/%m/%Y %H:%M"), "sync": cc.clock_trusted()}
+    return render_template("systeme.html", clock=clock, journal=_journal(), free=du.free, total=du.total, n=n, tz=tz,
                            ips=[i for i in ips if ":" not in i], wifi=_current_wifi(),
                            nets=_wifi_list(), screen=cc.read_json(cc.SCREEN_FILE, {}) or {},
                            errors=errors, maj=_update_info(),
@@ -1140,11 +1153,51 @@ def _poke(cmd="reload"):
         pass
 
 
+def _sync_clock(client_ms):
+    """Sans internet, le cadre ne connaît pas l'heure : il prend celle du téléphone
+    qui affiche l'interface (seulement si son heure n'est pas déjà synchronisée)."""
+    try:
+        t = float(client_ms) / 1000
+    except (TypeError, ValueError):
+        return
+    if not ON_DEVICE or t < 1.7e9 or cc.clock_trusted():
+        return
+    if abs(t - time.time()) > 60:
+        r = subprocess.run(["date", "-s", "@%d" % t], capture_output=True, timeout=5)
+        if r.returncode != 0:
+            return
+        try:  # gardée pour le prochain démarrage
+            subprocess.run(["fake-hwclock", "save"], capture_output=True, timeout=5)
+        except OSError:
+            pass
+    try:
+        cc.atomic_write(cc.CLOCK_SET_FILE, "%d\n" % t)
+    except OSError:
+        pass
+
+
+def _display_state(cur):
+    """Ajoute à l'état de l'écran : afficheur arrêté ou planté, sortie d'affichage absente."""
+    if not ON_DEVICE:
+        return cur
+    err = (cc.read_json(cc.DISPLAY_ERROR_FILE, {}) or {}).get("error")
+    try:
+        age = time.time() - os.path.getmtime(cc.ALIVE_FILE)
+    except OSError:
+        age = None
+    if err or age is None or abs(age) > 60:
+        cur = {"stalled": True, "display_error": err}
+    return cur
+
+
 @app.route("/api/now")
 @login_required
 def api_now():
     cur = cc.read_json(cc.CURRENT_FILE, {}) or {}
     me = current_user()
+    if not me["guest"] and request.args.get("t"):
+        _sync_clock(request.args.get("t"))
+    cur = _display_state(cur)
     if me["guest"]:
         # un invité ne voit pas les photos des albums qui ne lui sont pas ouverts
         for a, p in (("album", "photo"), ("album2", "photo2")):
@@ -1221,6 +1274,9 @@ def api_system():
             return jsonify(error="fuseau inconnu"), 400
         cc.atomic_write(os.path.join(cc.CONFIG_DIR, "timezone"), tz + "\n")
         subprocess.run(["timedatectl", "set-timezone", tz], timeout=10)
+        return jsonify(ok=True)
+    if action == "restart_display":
+        _run_detached(["systemctl", "restart", "cadre-slideshow"])
         return jsonify(ok=True)
     if action in ("reboot", "poweroff"):
         _run_detached(["systemctl", action])
