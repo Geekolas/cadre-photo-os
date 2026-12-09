@@ -959,17 +959,59 @@ def hdmi_audio_device():
     return "auto"
 
 
+def drm_screen():
+    """(carte DRM, connecteur) de l'écran branché, ex. ("/dev/dri/card1", "HDMI-A-1"), ou
+    (None, None). Sur certains Pi, card0 est le GPU sans sortie (v3d) et mpv s'y tromperait."""
+    base = os.environ.get("CADRE_DRM_SYS", "/sys/class/drm")
+    try:
+        names = sorted(os.listdir(base))
+    except OSError:
+        return None, None
+    for n in names:
+        if "-" not in n or not n.startswith("card"):
+            continue
+        try:
+            st = open(os.path.join(base, n, "status")).read().strip()
+        except OSError:
+            continue
+        if st == "connected":
+            card, conn = n.split("-", 1)
+            return "/dev/dri/" + card, conn
+    return None, None
+
+
+MPV_LOG = os.path.join(cc.RUN_DIR, "mpv.log")
+
+
 class VideoPlayer:
     """Lance mpv en plein écran et le pilote (pause, son) par sa socket de commandes."""
 
     def __init__(self):
-        self.bin = os.environ.get("CADRE_MPV") or shutil.which("mpv")
+        self.bin = None
+        self.checked = None
         self.sock = os.path.join(cc.RUN_DIR, "mpv.sock")
         self.output = None  # indice dans MPV_OUTPUTS qui a marché
         self.proc = None
 
     def available(self):
+        """mpv est-il installé ? Recherché de nouveau tant qu'il manque : sur un cadre mis à
+        jour par internet, l'interface web l'installe pendant que l'afficheur tourne."""
+        if not self.bin and (self.checked is None or time.monotonic() - self.checked > 20):
+            self.checked = time.monotonic()
+            self.bin = os.environ.get("CADRE_MPV") or shutil.which("mpv")
         return bool(self.bin)
+
+    def log_tail(self, n=300):
+        try:
+            with open(MPV_LOG, "rb") as f:
+                f.seek(0, 2)
+                f.seek(max(0, f.tell() - 4000))
+                lines = [x for x in f.read().decode("utf-8", "replace").splitlines() if x.strip()]
+        except OSError:
+            return ""
+        # les erreurs d'abord : la dernière ligne n'est pas toujours la cause
+        bad = [x for x in lines if any(w in x.lower() for w in ("error", "fail", "cannot", "could not", "unable"))]
+        return (" / ".join((bad or lines)[-2:]))[-n:]
 
     def args(self, path, s, rot, out):
         a = [self.bin, "--really-quiet", "--no-terminal", "--fullscreen", "--no-osc", "--osd-level=0",
@@ -977,7 +1019,11 @@ class VideoPlayer:
              "--loop-file=inf", "--keep-open=no", "--input-ipc-server=" + self.sock,
              "--mute=" + ("no" if s.get("video_sound") else "yes"),
              "--audio-device=" + hdmi_audio_device(), "--video-rotate=%d" % (rot % 360),
-             "--panscan=" + ("1.0" if s.get("fit") == "cover" else "0.0")]
+             "--panscan=" + ("1.0" if s.get("fit") == "cover" else "0.0"),
+             "--msg-level=all=warn", "--log-file=" + MPV_LOG]
+        card, conn = drm_screen()
+        if card:
+            a += ["--drm-device=" + card, "--drm-connector=" + conn]
         a += MPV_OUTPUTS[out] + os.environ.get("CADRE_MPV_OPTS", "").split()
         return a + ["--", path]
 
@@ -987,29 +1033,52 @@ class VideoPlayer:
             os.unlink(self.sock)
         except OSError:
             pass
+        if not self.available():
+            return "lecteur vidéo pas encore installé"
         outs = [self.output] if self.output is not None else range(len(MPV_OUTPUTS))
         err = "mpv absent"
         for out in outs:
+            for f in (MPV_LOG, self.sock):
+                try:
+                    os.unlink(f)
+                except OSError:
+                    pass
             try:
+                # sortie d'erreur dans un fichier : un tube jamais lu bloquerait mpv
                 self.proc = subprocess.Popen(self.args(path, s, rot, out), stdin=subprocess.DEVNULL,
-                                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             except OSError as e:
+                self.bin = None  # désinstallé ? on le cherchera de nouveau
                 return "lecteur vidéo introuvable (%s)" % e
-            t0 = time.monotonic()
-            while time.monotonic() - t0 < 2.5 and self.proc.poll() is None:
-                time.sleep(0.1)
-            if self.proc.poll() is None:
+            shown = self.wait_picture()
+            if shown:
                 if self.output is None:
                     log("vidéo : sortie mpv %s" % " ".join(MPV_OUTPUTS[out]))
                 self.output = out
                 return None
-            err = (self.proc.stderr.read() or b"").decode("utf-8", "replace").strip()[-200:] \
-                or "mpv s'est arrêté (code %s)" % self.proc.returncode
+            err = self.log_tail() or ("mpv s'est arrêté (code %s)" % self.proc.returncode
+                                      if self.proc.poll() is not None else "pas d'image à l'écran")
             log("vidéo : sortie %s impossible : %s" % (" ".join(MPV_OUTPUTS[out]), err))
-            self.proc = None
+            self.stop()
             if self.output is not None:  # la sortie qui marchait ne marche plus : on réessaiera tout
                 self.output = None
         return err
+
+    def wait_picture(self, timeout=8.0):
+        """mpv affiche-t-il l'image ? (sans sortie vidéo, il continuerait avec le son seul)"""
+        t0 = time.monotonic()
+        answered = False
+        while time.monotonic() - t0 < timeout:
+            if self.proc.poll() is not None:
+                return False
+            r = self.command("get_property", "vo-configured")
+            if r is not None:
+                answered = True
+                if r.get("data"):
+                    return True
+            time.sleep(0.2)
+        # mpv ne répond pas par sa socket : on se contente de savoir qu'il tourne
+        return not answered and self.proc.poll() is None
 
     def running(self):
         return self.proc is not None and self.proc.poll() is None
@@ -1102,7 +1171,10 @@ def play_video(backend, player, path, s, rot, st):
                 played += now - last
             last = now
             if not player.running():
-                return ("end", None) if played > 1 else ("error", "la vidéo s'est arrêtée")
+                rc = player.proc.returncode if player.proc else None
+                if rc == 0 and played > 1:
+                    return "end", None
+                return "error", player.log_tail() or "la vidéo s'est arrêtée (code %s)" % rc
             if not st["paused"] and played >= target:
                 return "end", None
             if backend.poll_quit():
