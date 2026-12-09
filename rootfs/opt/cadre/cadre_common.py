@@ -41,7 +41,9 @@ DEFAULT_ALBUM = "Général"
 DEFAULT_SETTINGS = {
     "interval": 15,             # secondes par photo (5 s à 24 h)
     "order": "random",          # random | date | name
-    "transition": "fade",       # none | fade
+    "transition": "fade",       # fade | slide (glissement) | black (fondu au noir) | random | none
+    "transition_speed": "normal",  # fast | normal | slow (voir slideshow.TRANSITION_SPEEDS)
+    "motion": False,            # zoom lent (effet Ken Burns), avec le GPU
     "fit": "contain",           # contain (ajuster) | cover (remplir)
     "blur_background": True,    # fond flou pour combler les bandes
     "rotation": 0,              # 0 / 90 / 180 / 270

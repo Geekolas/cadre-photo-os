@@ -375,7 +375,9 @@ def reglages():
         except ValueError:
             pass
         s["order"] = f.get("order") if f.get("order") in ("random", "date", "name") else "random"
-        s["transition"] = "fade" if f.get("transition") == "fade" else "none"
+        s["transition"] = f.get("transition") if f.get("transition") in ("fade", "slide", "black", "random") else "none"
+        s["transition_speed"] = f.get("transition_speed") if f.get("transition_speed") in ("fast", "slow") else "normal"
+        s["motion"] = bool(f.get("motion"))
         s["fit"] = "cover" if f.get("fit") == "cover" else "contain"
         s["blur_background"] = bool(f.get("blur_background"))
         try:
@@ -412,6 +414,7 @@ def reglages():
         flash("Réglages enregistrés : le cadre les applique tout de suite.")
         return redirect(url_for("reglages"))
     return render_template("reglages.html", s=s, albums=cc.list_albums(),
+                           screen=cc.read_json(cc.SCREEN_FILE, {}) or {},
                            qr_link=cc.qr_url(s.get("qr_mode"), _ip_for_qr(), cc.invite_token()))
 
 

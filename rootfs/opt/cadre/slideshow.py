@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Afficheur du cadre photo : diaporama plein écran sans serveur graphique.
 
-Deux sorties possibles :
-  - fb  : écriture directe dans /dev/fb0 (émulation fbdev du pilote KMS), par défaut
-  - sdl : pygame/SDL2 en KMS/DRM
+Sorties possibles :
+  - gpu : OpenGL ES par SDL2 en KMS/DRM (voir gpu.py), par défaut : transitions
+          et zoom lent fluides
+  - fb  : écriture directe dans /dev/fb0 (émulation fbdev du pilote KMS), si le
+          GPU n'est pas utilisable
   - file: (tests) enregistre les images composées dans un dossier
 
 Les photos sont lues dans /data/photos/<album>/, les réglages dans
@@ -26,6 +28,8 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cadre_common as cc  # noqa: E402
+import gpu  # noqa: E402
+from gpu import Scene  # noqa: E402
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps  # noqa: E402
 
@@ -67,22 +71,61 @@ def font(size, bold=False):
 # --------------------------------------------------------------------------
 # Sorties d'affichage
 # --------------------------------------------------------------------------
-class FileBackend:
-    """Pour les tests : écrit chaque image affichée dans un dossier."""
-    name = "file"
+# Passage d'une photo à l'autre (réglage « transition ») et durée selon la vitesse
+TRANSITIONS = ("fade", "slide", "black", "none", "random")
+TRANSITION_SPEEDS = {"fast": 0.8, "normal": 1.5, "slow": 3.0}
+MOTION_ZOOM = 1.12      # zoom lent : jusqu'à 12 % plus grand
+MOTION_MAX = 90.0       # au-delà (photo affichée longtemps), l'image s'arrête
 
-    def __init__(self, outdir, size=(1920, 1080)):
-        self.outdir = outdir
-        self.size = size
-        self.n = 0
-        os.makedirs(outdir, exist_ok=True)
 
-    def show(self, im):
-        self.n += 1
-        im.save(os.path.join(self.outdir, "frame-%04d.png" % self.n))
+def transition_for(s):
+    """(sorte, durée en secondes) du prochain passage d'une image à l'autre."""
+    kind = s.get("transition", "fade")
+    if kind == "random":
+        kind = random.choice(("fade", "slide", "black"))
+    if kind not in ("fade", "slide", "black"):
+        return "none", 0.0
+    return kind, TRANSITION_SPEEDS.get(s.get("transition_speed"), TRANSITION_SPEEDS["normal"])
 
-    def fade(self, old, new, duration):
+
+def make_motion(interval, trans):
+    """Zoom lent (effet « Ken Burns ») : un peu de zoom avant ou arrière en glissant
+    vers un endroit de la photo pris au hasard, sur toute la durée d'affichage."""
+    def pt():
+        a = random.uniform(0, 2 * math.pi)
+        r = random.uniform(0.4, 1.0)
+        return (r * math.cos(a), r * math.sin(a))
+    z = (1.0, MOTION_ZOOM) if random.random() < 0.5 else (MOTION_ZOOM, 1.0)
+    return {"t0": time.monotonic(), "dur": min(MOTION_MAX, interval + 2 * trans),
+            "z0": z[0], "z1": z[1], "f0": pt(), "f1": pt()}
+
+
+class Backend:
+    """Ce que toutes les sorties savent faire. Celles sans GPU affichent l'image
+    complète (Scene.flat) et font leurs transitions elles-mêmes, sans zoom lent."""
+    animates = False  # zoom lent possible (GPU)
+
+    def present(self, scene, kind="none", duration=0.0):
+        new = scene.flat()
+        old = getattr(self, "_last", None)
+        self._scene = scene
+        if kind in ("fade", "slide", "black") and duration > 0 and new.size == self.size:
+            self.transition(old if old is not None and old.size == new.size
+                            else Image.new("RGB", new.size), new, kind, duration)
+        else:
+            self.show(new)
+        self._last = new
+
+    def transition(self, old, new, kind, duration):
         self.show(new)
+
+    def update_overlay(self, overlay):
+        sc = getattr(self, "_scene", None)
+        if sc is not None:
+            self.present(Scene(sc.base, overlay, None, sc.rot, sc.lsize))
+
+    def idle(self, seconds):
+        time.sleep(seconds)
 
     def blank(self, on):
         pass
@@ -97,8 +140,29 @@ class FileBackend:
         return False
 
 
-class FBBackend:
-    """Écriture directe dans le framebuffer Linux (/dev/fb0)."""
+class FileBackend(Backend):
+    """Pour les tests : écrit chaque image affichée dans un dossier."""
+    name = "file"
+
+    def __init__(self, outdir, size=(1920, 1080)):
+        self.outdir = outdir
+        self.size = size
+        self.n = 0
+        self.transitions = []  # sortes de transitions demandées (tests)
+        os.makedirs(outdir, exist_ok=True)
+
+    def show(self, im):
+        self.n += 1
+        im.save(os.path.join(self.outdir, "frame-%04d.png" % self.n))
+
+    def transition(self, old, new, kind, duration):
+        self.transitions.append(kind)
+        self.show(new)
+
+
+class FBBackend(Backend):
+    """Écriture directe dans le framebuffer Linux (/dev/fb0), par le processeur.
+    Repli quand le GPU n'est pas utilisable : transitions plus lentes."""
     name = "fb"
 
     def __init__(self, dev="/dev/fb0"):
@@ -122,19 +186,9 @@ class FBBackend:
         self.blank_path = sysd + "/blank"
         self.fd = os.open(dev, os.O_RDWR)
         self.mem = mmap.mmap(self.fd, self.stride * h)
-        self._graphics_mode()
+        self.view = np.ndarray((h, self.stride), np.uint8, buffer=self.mem) if np is not None else None
+        global_graphics_mode(self)
         log("framebuffer %dx%d %dbpp stride=%d" % (w, h, self.bpp, self.stride))
-
-    def _graphics_mode(self):
-        """Empêche la console texte (curseur, messages) de dessiner par-dessus."""
-        try:
-            import fcntl
-            tty = os.open("/dev/tty1", os.O_RDWR)
-            os.write(tty, b"\033[?25l\033[2J")
-            fcntl.ioctl(tty, 0x4B3A, 0x01)  # KDSETMODE, KD_GRAPHICS
-            self.tty = tty
-        except OSError as e:
-            log("tty1 en mode graphique impossible :", e)
 
     def _pack(self, im):
         w, h = self.size
@@ -165,24 +219,37 @@ class FBBackend:
         self.mem.seek(0)
         self.mem.write(self._pack(im.convert("RGB")))
 
-    def fade(self, old, new, duration):
-        if old is None or duration <= 0:
-            return self.show(new)
-        if np is not None:
-            fa = np.asarray(old, dtype=np.uint16)
-            fb = np.asarray(new, dtype=np.uint16)
-        t0 = time.time()
+    def transition(self, old, new, kind, duration):
+        """Calculée directement sur les octets de l'écran (pas d'image intermédiaire)."""
+        if np is None or self.bpp == 16:
+            return self.show(new)  # RGB565 : mélange impossible sur les octets
+        h = self.size[1]
+        a = np.frombuffer(self._pack(old.convert("RGB")), np.uint8).reshape(h, self.stride)
+        b = np.frombuffer(self._pack(new.convert("RGB")), np.uint8).reshape(h, self.stride)
+        d = b.astype(np.int16) - a if kind == "fade" else None
+        t0 = time.monotonic()
         while True:
-            a = (time.time() - t0) / duration
-            if a >= 1:
+            k = (time.monotonic() - t0) / duration
+            if k >= 1:
                 break
-            if np is not None:
-                k = int(a * 256)
-                frame = Image.fromarray(((fa * (256 - k) + fb * k) >> 8).astype(np.uint8), "RGB")
-            else:
-                frame = Image.blend(old, new, a)
-            self.show(frame)
-        self.show(new)
+            self.mix(a, b, d, kind, k)
+        self.view[:] = b
+
+    def mix(self, a, b, d, kind, k):
+        """Une image de la transition (avancement k de 0 à 1), écrite dans l'écran."""
+        e = k * k * (3 - 2 * k)
+        px = self.bpp // 8
+        row = self.size[0] * px
+        if kind == "slide":  # simples copies de mémoire : rapide
+            x = int(self.size[0] * e) * px
+            self.view[:, :row - x] = a[:, x:row]
+            self.view[:, row - x:row] = b[:, :x]
+        elif kind == "black":
+            f = int(256 * (1 - 2 * k)) if k < 0.5 else int(256 * (2 * k - 1))
+            src = a if k < 0.5 else b
+            self.view[:] = (src.astype(np.uint16) * max(0, f) >> 8).astype(np.uint8)
+        else:  # d = b - a en 16 bits ; × 128 au plus : pas de dépassement
+            self.view[:] = (a + (d * int(e * 128) >> 7)).astype(np.uint8)
 
     def blank(self, on):
         try:
@@ -197,97 +264,92 @@ class FBBackend:
         pass
 
     def reacquire(self):
-        self._graphics_mode_again()
+        global_graphics_mode(self, again=True)
 
-    def _graphics_mode_again(self):
-        tty = getattr(self, "tty", None)
+
+def global_graphics_mode(obj, again=False):
+    """Empêche la console texte (curseur, messages) de dessiner par-dessus l'écran."""
+    try:
+        import fcntl
+        tty = getattr(obj, "tty", None)
         if tty is None:
-            return
-        try:
-            import fcntl
-            fcntl.ioctl(tty, 0x4B3A, 0x01)  # KD_GRAPHICS (au cas où mpv l'aurait changé)
-        except OSError:
-            pass
+            if again:
+                return
+            tty = os.open("/dev/tty1", os.O_RDWR)
+            os.write(tty, b"\033[?25l\033[2J")
+            obj.tty = tty
+        fcntl.ioctl(tty, 0x4B3A, 0x01)  # KDSETMODE, KD_GRAPHICS
+    except OSError as e:
+        if not again:
+            log("tty1 en mode graphique impossible :", e)
 
-    def poll_quit(self):
-        return False
 
+class GPUBackend(gpu.GPUBackend):
+    """Sortie par le GPU (voir gpu.py), avec la console texte cachée."""
 
-class SDLBackend:
-    """pygame / SDL2 en KMS/DRM (sans X ni Wayland)."""
-    name = "sdl"
-
-    def __init__(self, windowed=False):
-        if not windowed:
-            os.environ.setdefault("SDL_VIDEODRIVER", "kmsdrm")
-        import pygame
-        self.pg = pygame
-        pygame.display.init()
-        if windowed:
-            self.screen = pygame.display.set_mode((1280, 720))
-        else:
-            info = pygame.display.Info()
-            self.screen = pygame.display.set_mode((info.current_w, info.current_h),
-                                                  pygame.FULLSCREEN)
-        pygame.mouse.set_visible(False)
-        self.size = self.screen.get_size()
-        log("SDL %s %dx%d" % (pygame.display.get_driver(), *self.size))
-
-    def _surf(self, im):
-        return self.pg.image.frombuffer(im.convert("RGB").tobytes(), im.size, "RGB")
-
-    def show(self, im):
-        self.screen.blit(self._surf(im), (0, 0))
-        self.pg.display.flip()
-
-    def fade(self, old, new, duration):
-        if old is None or duration <= 0:
-            return self.show(new)
-        so, sn = self._surf(old), self._surf(new)
-        t0 = time.time()
-        while True:
-            a = (time.time() - t0) / duration
-            if a >= 1:
-                break
-            self.screen.blit(so, (0, 0))
-            sn.set_alpha(int(a * 255))
-            self.screen.blit(sn, (0, 0))
-            self.pg.display.flip()
-        sn.set_alpha(None)
-        self.show(new)
-
-    def blank(self, on):
-        if on:
-            self.screen.fill((0, 0, 0))
-            self.pg.display.flip()
-
-    def release(self):
-        # SDL tient l'écran (DRM) : on le lâche pendant la vidéo
-        self.pg.display.quit()
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        global_graphics_mode(self)
+        log("GPU : %s / %s %dx%d" % (self.vdriver, self.renderer, *self.size))
 
     def reacquire(self):
-        self.__init__()
+        global_graphics_mode(self, again=True)
+        super().reacquire()
 
-    def poll_quit(self):
-        for ev in self.pg.event.get():
-            if ev.type == self.pg.QUIT:
-                return True
-        return False
+
+GLES_PACKAGES = ("libgles2", "libegl1", "libgl1-mesa-dri", "libgbm1")
+_gles_install = {"state": None}  # None | "running" | "done" | "failed"
+
+
+def install_gles_later():
+    """Cadres mis à jour par internet depuis une image ancienne : les bibliothèques
+    OpenGL ES manquent. On les installe en arrière-plan (une fois) ; l'afficheur
+    redémarre alors sur le GPU (voir main)."""
+    if _gles_install["state"] or not os.path.exists("/etc/cadre-version") or os.geteuid() != 0:
+        return
+    try:
+        if "overlayroot" in open("/proc/cmdline").read():
+            return  # racine en lecture seule
+    except OSError:
+        pass
+    import threading
+
+    def run():
+        _gles_install["state"] = "running"
+        log("installation de", " ".join(GLES_PACKAGES), "(affichage par le GPU)")
+        ok = False
+        try:
+            env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
+            for cmd in (["apt-get", "-o", "DPkg::Lock::Timeout=300", "update"],
+                        ["apt-get", "-o", "DPkg::Lock::Timeout=300", "install", "-y",
+                         "--no-install-recommends", *GLES_PACKAGES]):
+                r = subprocess.run(["nice", "-n", "10"] + cmd, capture_output=True, timeout=1800, env=env)
+                if r.returncode != 0:
+                    log("installation impossible :", (r.stderr or b"").decode("utf-8", "replace")[-300:])
+                    break
+            else:
+                ok = not gpu.gles_missing()
+        except (OSError, subprocess.TimeoutExpired) as e:
+            log("installation impossible :", e)
+        _gles_install["state"] = "done" if ok else "failed"
+    threading.Thread(target=run, daemon=True).start()
 
 
 def open_backend(choice):
     errors = []
-    order = {"auto": ["fb", "sdl"], "fb": ["fb", "sdl"], "sdl": ["sdl", "fb"]}.get(choice, ["fb", "sdl"])
+    order = {"fb": ["fb"], "gpu": ["gpu", "fb"], "sdl": ["gpu", "fb"]}.get(choice, ["gpu", "fb"])
     for b in order:
         try:
             if b == "fb":
                 if not os.path.exists("/dev/fb0"):
                     raise RuntimeError("/dev/fb0 absent")
                 return FBBackend()
-            return SDLBackend()
+            return GPUBackend()
         except Exception as e:  # on essaie la sortie suivante
             errors.append("%s: %s" % (b, e))
             log("sortie %s indisponible : %s" % (b, e))
+            if b == "gpu" and gpu.gles_missing():
+                install_gles_later()
     raise RuntimeError("aucune sortie d'affichage : " + " ; ".join(errors))
 
 
@@ -461,6 +523,19 @@ def render_text(txt, s, prefix, unit):
     return layer, box
 
 
+def put(canvas, layer, xy):
+    """Colle un calque RGBA ; sur un calque transparent (zoom lent), en gardant
+    sa transparence."""
+    if canvas.mode != "RGBA":
+        canvas.paste(layer, xy, layer)
+        return
+    x, y = xy
+    cx, cy = max(0, -x), max(0, -y)
+    if cx or cy:
+        layer = layer.crop((cx, cy, layer.width, layer.height))
+    canvas.alpha_composite(layer, (x + cx, y + cy))
+
+
 def _hits(a, b):
     return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
 
@@ -512,7 +587,7 @@ def draw_overlays(canvas, s, caption=None, boxes=None, now=None):
         for layer, b in items:
             bw = b[2] - b[0]
             x = bx0 + pad if pos[-1] == "l" else bx1 - pad - bw if pos[-1] == "r" else (bx0 + bx1 - bw) // 2
-            canvas.paste(layer, (x - b[0], y - b[1]), layer)
+            put(canvas, layer, (x - b[0], y - b[1]))
             y += b[3] - b[1] + gap
         drawn.append((gx, top - gap, gx + gw, y))
         if pos in ("tl", "tr", "bl", "br") and (bx0 == 0 if pos[1] == "l" else bx1 == W) \
@@ -651,6 +726,14 @@ def draw_corner_qr(canvas, s, url):
     canvas.paste(qr, (x + (bw - qsize) // 2, y + pad))
     d.text((x + bw // 2, y + pad + qsize + lh // 2), label, font=f, fill=(255, 255, 255), anchor="mm")
     return canvas
+
+
+def overlay_layer(size, s, caption, boxes, rot):
+    """Heure, date, dates des photos et QR code seuls, sur fond transparent, tournés
+    pour l'écran physique et rognés : (image RGBA, (x, y)), ou None s'il n'y a rien."""
+    layer = to_physical(decorate(Image.new("RGBA", size, (0, 0, 0, 0)), s, caption, boxes), rot)
+    bb = layer.getchannel("A").getbbox()
+    return (layer.crop(bb), bb[:2]) if bb else None
 
 
 def decorate(base, s, caption, boxes, keep=False):
@@ -856,7 +939,7 @@ MPV_OUTPUTS = [
     ["--vo=drm", "--hwdec=v4l2m2m-copy"],
 ]
 # réglages qui ne demandent pas de quitter la vidéo en cours
-LIVE_KEYS = ("video_sound", "video_max")
+LIVE_KEYS = ("video_sound", "video_max", "transition", "transition_speed")
 
 
 def hdmi_audio_device():
@@ -1002,7 +1085,8 @@ def play_video(backend, player, path, s, rot, st):
     "end", "next", "prev", ("show", photo), "settings", "sleep", "reload", "quit", ("error", msg)."""
     interval = max(5, min(86400, int(s.get("interval", 15) or 15)))
     target = video_play_time(video_length(path), interval)
-    backend.show(Image.new("RGB", backend.size))  # écran noir avant et après la vidéo
+    kind, dur = transition_for(s)  # écran noir avant et après la vidéo
+    backend.present(Scene(Image.new("RGB", backend.size), rot=rot), kind, dur)
     backend.release()
     try:
         err = player.start(path, s, rot)
@@ -1209,7 +1293,7 @@ def main():
 
         if should_sleep(s, wake_until):
             if not blanked:
-                backend.show(Image.new("RGB", phys))
+                backend.present(Scene(Image.new("RGB", phys)))
                 backend.blank(True)
                 blanked = True
                 prev_frame = None
@@ -1239,10 +1323,14 @@ def main():
             blanked = False
             log("réveil (planning)")
 
+        if _gles_install["state"] == "done":
+            log("bibliothèques du GPU installées : l'afficheur redémarre sur le GPU")
+            os.execv(sys.executable, [sys.executable] + sys.argv)
         rot = int(s.get("rotation", 0) or 0)
         size = logical_size(phys, rot)
         want = pair_orientation(s, size)  # photos affichées par deux (option)
-        frame = live = vid = None
+        frame = live = vid = overlay = None
+        motion = bool(backend.animates and s.get("motion"))
         if n == 0 and not requested:
             current = current2 = None
             frame = compose_welcome(size, s, 0)
@@ -1278,7 +1366,10 @@ def main():
                         base = compose_photo(path, size, s)
                         deco = (cc.caption_from_name(p[1], s.get("photo_format")), None)
                     live = (base, deco) if needs_clock(s) else None  # heure/date tenues à jour
-                    frame = decorate(base, s, *deco, keep=bool(live))
+                    if motion:  # zoom lent : la photo bouge, l'heure et le QR code non
+                        frame, overlay = base, overlay_layer(size, s, *deco, rot)
+                    else:
+                        frame = decorate(base, s, *deco, keep=bool(live))
                     current, current2 = p, q
                     break
                 except Exception as e:
@@ -1308,7 +1399,7 @@ def main():
             write_current()
             why, data = play_video(backend, player, vid, s, rot, st)
             paused, settings_mtime, s = st["paused"], st["settings_mtime"], st["s"]
-            prev_frame = Image.new("RGB", phys)  # l'écran est noir après la vidéo
+            prev_frame = True  # l'écran est noir après la vidéo : la photo suivante arrive en transition
             if why == "quit":
                 return
             if why == "error":
@@ -1330,11 +1421,13 @@ def main():
                 return
             continue
         frame = to_physical(frame, rot)
-        if s.get("transition") == "fade" and prev_frame is not None and prev_frame.size == frame.size:
-            backend.fade(prev_frame, frame, 1.0)
-        else:
-            backend.show(frame)
-        prev_frame = frame
+        interval = max(5, min(86400, int(s.get("interval", 15) or 15)))
+        if n == 0:
+            interval = 10  # écran d'accueil : on revérifie souvent (nouvelles photos, IP)
+        kind, dur = transition_for(s) if prev_frame else ("none", 0.0)
+        backend.present(Scene(frame, overlay, make_motion(interval, dur) if motion and current else None, rot),
+                        kind, dur)
+        prev_frame = True  # une image est à l'écran
         shown_at = minute_now()
         try:
             cc.write_json(cc.CURRENT_FILE, {
@@ -1352,9 +1445,6 @@ def main():
             return
 
         # attente, en surveillant les commandes et les nouveautés
-        interval = max(5, min(86400, int(s.get("interval", 15) or 15)))
-        if n == 0:
-            interval = 10  # écran d'accueil : on revérifie souvent (nouvelles photos, IP)
         t_end = time.monotonic() + interval
         ap_was = os.path.exists(cc.AP_FILE)
         while True:
@@ -1410,9 +1500,11 @@ def main():
             if live and minute_now() != shown_at:
                 # nouvelle minute : on redessine seulement l'heure et la date sur la même photo
                 shown_at = minute_now()
-                prev_frame = to_physical(decorate(live[0], s, *live[1], keep=True), rot)
-                backend.show(prev_frame)
-            time.sleep(0.25)
+                if motion:
+                    backend.update_overlay(overlay_layer(size, s, *live[1], rot))
+                else:
+                    backend.present(Scene(to_physical(decorate(live[0], s, *live[1], keep=True), rot), rot=rot))
+            backend.idle(0.25)  # (le zoom lent continue pendant l'attente)
 
 
 if __name__ == "__main__":

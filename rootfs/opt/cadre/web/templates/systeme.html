@@ -12,7 +12,7 @@
         <div class="stat"><b>{{ n }}</b><span>photo{{ 's' if n > 1 }} sur le cadre</span></div>
         <div class="stat"><b>{{ free|go }}</b><span>libres sur {{ total|go }}</span>
           <div class="jauge" aria-hidden="true"><i style="width:{{ ((total - free) / total * 100)|round|int if total else 0 }}%"></i></div></div>
-        {% if screen.width %}<div class="stat"><b>{{ screen.width }}×{{ screen.height }}</b><span>écran ({{ screen.backend }})</span></div>{% endif %}
+        {% if screen.width %}<div class="stat"><b>{{ screen.width }}×{{ screen.height }}</b><span>écran ({{ {'gpu': 'GPU', 'fb': 'sans GPU'}.get(screen.backend, screen.backend) }})</span></div>{% endif %}
       </div>
       <p style="margin-top:16px">Heure du cadre : <b>{{ clock.now }}</b>
         {% if not clock.sync %}<span class="muted">(pas encore réglée par internet : le cadre prend l'heure de votre téléphone quand vous ouvrez l'accueil, et ne se met pas en veille tant qu'elle n'est pas sûre)</span>{% endif %}</p>
