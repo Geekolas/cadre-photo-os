@@ -1411,6 +1411,10 @@ def api_control():
         name = cc.safe_name(d.get("photo", ""), 200)
         if not name or not os.path.isfile(os.path.join(cc.PHOTOS_DIR, album, name)):
             return jsonify(error="photo introuvable"), 404
+        if cc.is_video(name) and ON_DEVICE and not video.have_player():
+            video.wake(tools=True)  # cadre mis à jour par internet : on installe le lecteur
+            return jsonify(error="Le lecteur vidéo du cadre s'installe (quelques minutes, internet "
+                                 "nécessaire). Réessayez ensuite."), 409
         _poke("show:" + json.dumps([album, name]))
         return jsonify(ok=True)
     if cmd == "sound":

@@ -381,11 +381,28 @@ def ensure_tools():
     return ok
 
 
+def videos_in_albums():
+    """Y a-t-il des vidéos dans les albums ? (pour installer le lecteur s'il manque)"""
+    for a in cc.list_albums():
+        if any(cc.is_video(n) for n in cc.list_photos(a)):
+            return True
+    return False
+
+
+_want_tools = threading.Event()
+
+
 def _loop(on_done, on_error):
     tools_at = 0
     while True:
         _wake.wait(30)
         _wake.clear()
+        # vidéos dans les albums mais pas de lecteur (cadre mis à jour par internet) : on l'installe
+        if ON_DEVICE and not have_player() and (_want_tools.is_set() or videos_in_albums()) \
+                and time.time() - tools_at >= (60 if _want_tools.is_set() else TOOLS_RETRY):
+            _want_tools.clear()
+            tools_at = time.time()
+            ensure_tools()
         while True:
             js = jobs()
             if not js:
@@ -426,5 +443,7 @@ def start(on_done=None, on_error=None):
     _wake.set()  # vidéos laissées en attente avant un redémarrage
 
 
-def wake():
+def wake(tools=False):
+    if tools:
+        _want_tools.set()
     _wake.set()

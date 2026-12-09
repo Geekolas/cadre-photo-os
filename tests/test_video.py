@@ -172,7 +172,10 @@ while True:
     c, _ = s.accept()
     line = c.makefile().readline()
     open(log, "a").write(line)
-    c.sendall(b'{"event":"x"}\n{"error":"success","data":null}\n'); c.close()
+    data = "true" if "vo-configured" in line else ("false" if os.environ.get("FAKE_MPV_NOVO") else "null")
+    if os.environ.get("FAKE_MPV_NOVO") and "vo-configured" in line:
+        data = "false"
+    c.sendall(('{"event":"x"}\n{"error":"success","data":%s}\n' % data).encode()); c.close()
 '''
 
 
@@ -245,12 +248,38 @@ def test_lecture():
     t0 = time.monotonic()
     r, st, lines = run(s, [], length=1.5)
     assert r == ("end", None) and 5 <= time.monotonic() - t0 < 9, time.monotonic() - t0
-    # pas de mpv : la vidéo est sautée (l'erreur est notée)
+    # mpv installé pendant que l'afficheur tourne (cadre mis à jour par internet) : trouvé ensuite
     del os.environ["CADRE_MPV"]
+    old_which = slideshow.shutil.which
+    slideshow.shutil.which = lambda n: None
     p2 = slideshow.VideoPlayer()
-    p2.bin = None
-    assert not p2.available()
+    assert not p2.available() and p2.start(path, s, 0) == "lecteur vidéo pas encore installé"
+    slideshow.shutil.which = lambda n: fake
+    assert not p2.available()  # pas recherché à chaque photo…
+    p2.checked -= 30
+    assert p2.available() and p2.bin == fake  # …mais de nouveau peu après
+    slideshow.shutil.which = old_which
     os.environ["CADRE_MPV"] = fake
+    # mpv tourne mais n'affiche rien (sortie vidéo refusée) : sortie suivante, puis erreur expliquée
+    os.environ["FAKE_MPV_NOVO"] = "1"
+    p3 = slideshow.VideoPlayer()
+    t0 = time.monotonic()
+    err = p3.start(path, s, 0)
+    os.environ.pop("FAKE_MPV_NOVO")
+    assert err and p3.proc is None and time.monotonic() - t0 < 25, err
+    starts = [x for x in (json.loads(y) for y in open(log)) if "args" in x]
+    assert [a for a in starts[-1]["args"] if a.startswith("--vo=")] == ["--vo=drm"]
+    # écran sur card1 (card0 = GPU sans sortie) : mpv vise la bonne carte
+    drm = os.path.join(TMP, "drm")
+    for n, st_ in (("card0", None), ("card1-HDMI-A-1", "connected"), ("card1-Composite-1", "disconnected")):
+        os.makedirs(os.path.join(drm, n), exist_ok=True)
+        if st_:
+            open(os.path.join(drm, n, "status"), "w").write(st_ + "\n")
+    os.environ["CADRE_DRM_SYS"] = drm
+    assert slideshow.drm_screen() == ("/dev/dri/card1", "HDMI-A-1")
+    a_ = p3.args(path, s, 0, 0)
+    assert "--drm-device=/dev/dri/card1" in a_ and "--drm-connector=HDMI-A-1" in a_
+    del os.environ["CADRE_DRM_SYS"]
     # réglages : seul le son a changé → la photo affichée ne change pas
     a = cc.load_settings()
     assert slideshow.only_live_changes(a, dict(a, video_sound=not a["video_sound"]))
