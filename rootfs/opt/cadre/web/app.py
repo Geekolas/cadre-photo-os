@@ -592,12 +592,12 @@ def original_path(album, name, hidden=False):
     return os.path.join(cc.HIDDEN_DIR if hidden else cc.PHOTOS_DIR, album, name)
 
 
-def export_entries(albums):
+def export_entries(albums, only=None):
     """(chemin dans le ZIP, fichier) pour chaque photo et vidéo des albums, masquées
-    comprises (rangées dans « Album/Masquées/ »)."""
-    hidden = cc.list_hidden()
+    comprises (rangées dans « Album/Masquées/ »). only : noms choisis (sélection)."""
+    hidden = {} if only is not None else cc.list_hidden()
     for a in albums:
-        for n, sub, h in ([(n, "", False) for n in cc.list_photos(a)]
+        for n, sub, h in ([(n, "", False) for n in cc.list_photos(a) if only is None or n in only]
                           + [(n, "Masquées/", True) for n in hidden.get(a, [])]):
             src = original_path(a, n, hidden=h)
             # même nom que dans l'album, avec l'extension de l'original
@@ -654,20 +654,27 @@ def zip_stream(entries):
     yield pipe.take()
 
 
-@app.route("/export.zip")
+@app.route("/export.zip", methods=["GET", "POST"])
 @admin_required
 def export_zip():
-    album = request.args.get("album") or ""
+    """GET : tout, ou un album (?album=). POST (formulaire de la sélection) : album +
+    photos choisies (champ « photos » répété)."""
+    album = request.values.get("album") or ""
+    only = None
+    if request.method == "POST":
+        only = set(request.form.getlist("photos"))
+        if not album or not only:
+            abort(400)
     if album:
         album = cc.safe_name(album)
         if album not in cc.list_albums():
             abort(404)
-        albums, nom = [album], album
+        albums, nom = [album], album + ("-selection" if only is not None else "")
     else:
         albums, nom = cc.list_albums(), "photos"
     fname = "cadre-%s-%s.zip" % (nom, time.strftime("%Y-%m-%d"))
     ascii_name = unicodedata.normalize("NFKD", fname).encode("ascii", "ignore").decode() or "cadre.zip"
-    resp = Response(stream_with_context(zip_stream(export_entries(albums))), mimetype="application/zip")
+    resp = Response(stream_with_context(zip_stream(export_entries(albums, only))), mimetype="application/zip")
     resp.headers["Content-Disposition"] = "attachment; filename=\"%s\"; filename*=UTF-8''%s" % (
         ascii_name.replace('"', ""), quote(fname))
     resp.headers["Cache-Control"] = "no-store"

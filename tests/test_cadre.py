@@ -979,6 +979,17 @@ def test_export():
     r = a.get("/export.zip?album=" + "Noël")
     z = zipfile.ZipFile(io.BytesIO(r.data))
     assert sorted(z.namelist()) == ["Noël/20261224-200000_sapin.jpg", "Noël/Masquées/20261225-090000_floue.jpg"]
+    # sélection : seulement les photos choisies, sans les masquées ; jeton CSRF exigé
+    sel = {"album": "Été 2026", "photos": ["20260702-100000_film.mp4", "../../config/auth.json"]}
+    assert a.post("/export.zip", data=sel).status_code == 403
+    with a.session_transaction() as sess:
+        sel["csrf"] = sess["csrf"]
+    r = a.post("/export.zip", data=sel)
+    assert r.status_code == 200 and "selection" in r.headers["Content-Disposition"]
+    assert zipfile.ZipFile(io.BytesIO(r.data)).namelist() == ["Été 2026/20260702-100000_film.mp4"]
+    assert a.post("/export.zip", data={"album": "Noël", "csrf": sel["csrf"]}).status_code == 400
+    assert m.post("/export.zip", data=sel).status_code in (302, 403)
+    assert "exportSel()" in a.get("/?album=Noël").get_data(as_text=True)
     assert a.get("/export.zip?album=Inconnu").status_code == 404
     assert a.get("/export.zip?album=../config").status_code == 404
     print("ok export")
