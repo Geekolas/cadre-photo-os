@@ -73,6 +73,20 @@
     </div>
   </section>
 
+  <section class="sect" id="export">
+    <div class="sect-head"><h2>Exporter les photos</h2><p>Télécharge les photos et vidéos du cadre dans un fichier ZIP, rangées par album (les photos masquées dans un dossier « Masquées »). Ce sont les fichiers gardés par le cadre, déjà réduits à la taille de l'écran.</p></div>
+    <div class="sect-body">
+      <div class="row">
+        <select id="export-album" aria-label="Album à exporter">
+          <option value="">Tous les albums</option>
+          {% for a in albums %}<option value="{{ a }}">{{ a }}</option>{% endfor %}
+        </select>
+        <button class="primary" onclick="exporter()">Télécharger le ZIP</button>
+      </div>
+      <p class="small muted">Le téléchargement commence tout de suite ; il peut durer quelques minutes s'il y a beaucoup de photos.</p>
+    </div>
+  </section>
+
   <section class="sect">
     <div class="sect-head"><h2>Comptes</h2><p>Qui peut ajouter des photos et changer les réglages.</p></div>
     <div class="sect-body"><a class="btn" href="/comptes">Gérer les comptes de la famille</a></div>
@@ -106,6 +120,11 @@
 {% endblock %}
 {% block scripts %}
 <script>
+function exporter() {
+  const a = document.getElementById("export-album").value;
+  location.href = "/export.zip" + (a ? "?album=" + encodeURIComponent(a) : "");
+  toast("Le téléchargement du ZIP commence…");
+}
 async function wifi() {
   let ssid = document.getElementById("ssid").value;
   if (ssid === "__autre") ssid = prompt("Nom exact du réseau (SSID)");

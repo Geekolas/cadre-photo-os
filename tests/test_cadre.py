@@ -936,6 +936,65 @@ def test_update():
     print("ok mises à jour")
 
 
+def test_export():
+    import zipfile
+    import app as webapp
+    shutil.rmtree(cc.CONFIG_DIR, ignore_errors=True)
+    os.makedirs(cc.CONFIG_DIR)
+    cc.write_json(webapp.AUTH_FILE, {"users": {
+        "admin": {"name": "admin", "role": "admin", "hash": webapp.generate_password_hash("admin123")},
+        "mamie": {"name": "Mamie", "role": "membre", "hash": webapp.generate_password_hash("mamie123")}}})
+    for alb in ("Été 2026", "Noël"):
+        d = os.path.join(cc.PHOTOS_DIR, alb)
+        shutil.rmtree(d, ignore_errors=True)
+        os.makedirs(d)
+    gros = os.urandom(700 * 1024)  # plus grand qu'un morceau envoyé
+    open(os.path.join(cc.PHOTOS_DIR, "Été 2026", "20260701-100000_plage.jpg"), "wb").write(gros)
+    open(os.path.join(cc.PHOTOS_DIR, "Été 2026", "20260702-100000_film.mp4"), "wb").write(b"video")
+    open(os.path.join(cc.PHOTOS_DIR, "Été 2026", ".20260703-000000_x.jpg.part"), "wb").write(b"en cours")
+    open(os.path.join(cc.PHOTOS_DIR, "Noël", "20261224-200000_sapin.jpg"), "wb").write(b"sapin")
+    os.makedirs(os.path.join(cc.HIDDEN_DIR, "Noël"), exist_ok=True)
+    open(os.path.join(cc.HIDDEN_DIR, "Noël", "20261225-090000_floue.jpg"), "wb").write(b"floue")
+
+    m = webapp.app.test_client()
+    assert m.post("/connexion", data={"name": "Mamie", "p": "mamie123"}).status_code == 302
+    assert m.get("/export.zip").status_code in (302, 403)  # réservé à l'admin
+
+    a = webapp.app.test_client()
+    assert a.post("/connexion", data={"name": "admin", "p": "admin123"}).status_code == 302
+    assert "Exporter les photos" in a.get("/systeme").get_data(as_text=True)
+    assert "Télécharger l'album" in a.get("/?album=Noël").get_data(as_text=True)
+    r = a.get("/export.zip")
+    assert r.status_code == 200 and r.mimetype == "application/zip"
+    assert r.is_streamed
+    assert "filename*=UTF-8''cadre-photos-" in r.headers["Content-Disposition"]
+    z = zipfile.ZipFile(io.BytesIO(r.data))
+    assert z.testzip() is None
+    noms = set(z.namelist())
+    assert {"Été 2026/20260701-100000_plage.jpg", "Été 2026/20260702-100000_film.mp4",
+            "Noël/20261224-200000_sapin.jpg", "Noël/Masquées/20261225-090000_floue.jpg"} <= noms
+    assert not any(".part" in n for n in noms)
+    assert z.read("Été 2026/20260701-100000_plage.jpg") == gros
+
+    r = a.get("/export.zip?album=" + "Noël")
+    z = zipfile.ZipFile(io.BytesIO(r.data))
+    assert sorted(z.namelist()) == ["Noël/20261224-200000_sapin.jpg", "Noël/Masquées/20261225-090000_floue.jpg"]
+    # sélection : seulement les photos choisies, sans les masquées ; jeton CSRF exigé
+    sel = {"album": "Été 2026", "photos": ["20260702-100000_film.mp4", "../../config/auth.json"]}
+    assert a.post("/export.zip", data=sel).status_code == 403
+    with a.session_transaction() as sess:
+        sel["csrf"] = sess["csrf"]
+    r = a.post("/export.zip", data=sel)
+    assert r.status_code == 200 and "selection" in r.headers["Content-Disposition"]
+    assert zipfile.ZipFile(io.BytesIO(r.data)).namelist() == ["Été 2026/20260702-100000_film.mp4"]
+    assert a.post("/export.zip", data={"album": "Noël", "csrf": sel["csrf"]}).status_code == 400
+    assert m.post("/export.zip", data=sel).status_code in (302, 403)
+    assert "exportSel()" in a.get("/?album=Noël").get_data(as_text=True)
+    assert a.get("/export.zip?album=Inconnu").status_code == 404
+    assert a.get("/export.zip?album=../config").status_code == 404
+    print("ok export")
+
+
 if __name__ == "__main__":
     try:
         test_boot_conf()
@@ -953,6 +1012,7 @@ if __name__ == "__main__":
         test_guest_albums()
         test_heure_date()
         test_update()
+        test_export()
     finally:
         shutil.rmtree(TMP, ignore_errors=True)
     print("TOUS LES TESTS PASSENT")

@@ -54,6 +54,7 @@
     <div class="menu-liste">
       {% if photos %}<button onclick="selAll()">{{ 'Tout sélectionner' if me.admin else 'Sélectionner mes photos' }}</button>{% endif %}
       {% if me.admin %}
+      {% if photos %}<a href="/export.zip?album={{ album|urlencode }}" download>Télécharger l'album (ZIP)</a>{% endif %}
       <button onclick="renameAlbum()">Renommer l'album</button>
       <button class="danger" onclick="delAlbum()">Supprimer l'album</button>
       {% endif %}
@@ -88,6 +89,7 @@
 
 <div class="selbar" id="selbar" hidden>
   <b id="selcount"></b>
+  {% if me.admin %}<button onclick="exportSel()" title="Télécharger les photos sélectionnées dans un fichier ZIP">Télécharger</button>{% endif %}
   <button onclick="bulk('hide')" title="Retirer du diaporama sans supprimer">Masquer</button>
   {% if albums|length > 1 %}<select id="moveto" aria-label="Déplacer vers un autre album"><option value="">Déplacer vers…</option>{% for a in albums if a != album %}<option>{{ a }}</option>{% endfor %}</select>{% endif %}
   <button class="danger" onclick="bulk('delete')">Supprimer</button>
@@ -267,6 +269,15 @@ let tx = null;
 const stage = document.querySelector(".vstage");
 stage.addEventListener("touchstart", e => { tx = e.touches[0].clientX; }, {passive: true});
 stage.addEventListener("touchend", e => { if (tx === null) return; const dx = e.changedTouches[0].clientX - tx; tx = null; if (Math.abs(dx) > 50) step(dx < 0 ? 1 : -1); });
+function exportSel() {
+  const names = selected(); if (!names.length) return;
+  const f = document.createElement("form");
+  f.method = "post"; f.action = "/export.zip"; f.hidden = true;
+  const add = (k, v) => { const i = document.createElement("input"); i.type = "hidden"; i.name = k; i.value = v; f.appendChild(i); };
+  add("csrf", CSRF); add("album", ALBUM); names.forEach(n => add("photos", n));
+  document.body.appendChild(f); f.submit(); f.remove();
+  toast("Le téléchargement du ZIP commence…");
+}
 function selAll() { const figs = document.querySelectorAll("figure.mine"); const all = [...figs].every(f => f.classList.contains("sel")); figs.forEach(f => f.classList.toggle("sel", !all)); updSel(); }
 async function bulk(action, target) {
   const names = selected(); if (!names.length) return;
