@@ -712,7 +712,45 @@ def test_wifi_multi():
     assert "autoconnect-priority 10" in adds[0]
     assert "con-name cadre-wifi-3 ssid Chez Mamie" in adds[1] and "wifi-sec.psk m d p" in adds[1], adds[1]
     assert "autoconnect-priority 8" in adds[1]
+    assert "autoconnect-retries 0" in adds[0]  # NetworkManager n'abandonne jamais un réseau connu
+    # réseaux choisis dans l'interface : mot de passe gardé sur /data, profil recréé s'il disparaît
+    os.makedirs(os.path.join(d, "run"), exist_ok=True)
+    json.dump([{"ssid": "Box WPA3", "signal": 70, "security": "WPA3"},
+               {"ssid": "Box mixte", "signal": 60, "security": "WPA2 WPA3"}],
+              open(os.path.join(d, "run", "wifi-scan.json"), "w"))
+    sh = ('source <(sed "/^case /,\\$d" %s); web_save "Box WPA3" "mot de passe"; web_save "Box mixte" "p2"; '
+          'web_save --forget Absente; restore_web' % script)
+    open(log, "w").close()
+    subprocess.run(["bash", "-c", sh], env=env, check=True)
+    saved = json.load(open(os.path.join(d, "data", "config", "wifi-reseaux.json")))
+    assert saved == {"Box WPA3": "mot de passe", "Box mixte": "p2"}, saved
+    assert oct(os.stat(os.path.join(d, "data", "config", "wifi-reseaux.json")).st_mode & 0o777) == "0o600"
+    adds = [line for line in open(log, encoding="utf-8").read().splitlines() if line.startswith("con add")]
+    assert len(adds) == 2, adds
+    assert "ssid Box WPA3" in adds[0] and "key-mgmt sae wifi-sec.psk mot de passe" in adds[0], adds[0]
+    assert "ssid Box mixte" in adds[1] and "key-mgmt wpa-psk" in adds[1], adds[1]
     print("ok plusieurs wifi")
+
+
+def test_fichiers_systeme():
+    # les scripts Wi-Fi / heure suivent les mises à jour par internet (dossier systeme/ du paquet)
+    app_dir, root = os.path.join(TMP, "sys-app"), os.path.join(TMP, "sys-root")
+    for rel, mode, unit in cc.SYSTEM_FILES:
+        os.makedirs(os.path.dirname(os.path.join(app_dir, "systeme", rel)), exist_ok=True)
+        shutil.copy(os.path.join(ROOT, "rootfs", rel), os.path.join(app_dir, "systeme", rel))
+    os.makedirs(os.path.join(root, "usr/local/sbin"))
+    open(os.path.join(root, "usr/local/sbin/cadre-boot"), "wb").write(
+        open(os.path.join(ROOT, "rootfs/usr/local/sbin/cadre-boot"), "rb").read())
+    units = cc.sync_system_files(app_dir, root)
+    assert units == ["cadre-network", "systemd-timesyncd"], units  # cadre-boot identique : rien
+    assert os.stat(os.path.join(root, "usr/local/sbin/cadre-wifi")).st_mode & 0o777 == 0o755
+    assert cc.sync_system_files(app_dir, root) == []
+    # script abîmé dans le paquet : l'ancien est gardé
+    open(os.path.join(app_dir, "systeme/usr/local/sbin/cadre-wifi"), "w").write("#!/bin/bash\nif then\n")
+    assert cc.sync_system_files(app_dir, root) == []
+    assert "cadre-wifi daemon" in open(os.path.join(root, "usr/local/sbin/cadre-wifi")).read()
+    assert cc.sync_system_files(os.path.join(TMP, "sans-systeme"), root) == []
+    print("ok fichiers système")
 
 
 def _load_updater():
@@ -736,6 +774,9 @@ def test_update():
     subprocess.run([os.path.join(ROOT, "build/build-app.sh"), "v2026.12.10", out], check=True,
                    stdout=subprocess.DEVNULL)
     pkg = os.path.join(out, "cadre-app-v2026.12.10.tar.gz")
+    import tarfile
+    with tarfile.open(pkg) as t:
+        assert "./systeme/usr/local/sbin/cadre-wifi" in t.getnames()
     os.makedirs(os.path.join(d, "releases", "tags"))
     api = os.path.join(d, "releases", "latest")
 
@@ -899,6 +940,7 @@ if __name__ == "__main__":
     try:
         test_boot_conf()
         test_wifi_multi()
+        test_fichiers_systeme()
         test_compose()
         test_ap_banner()
         test_playlist()

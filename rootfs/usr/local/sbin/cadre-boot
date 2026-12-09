@@ -64,6 +64,15 @@ if [ ! -e "$STATE/.partition-agrandie" ] && mountpoint -q "$DATA"; then
 fi
 mkdir -p "$DATA/photos/Général"
 
+# --- heure : le Pi n'a pas d'horloge à pile. On repart de la dernière heure sûre
+# gardée sur la carte (cadre-wifi l'enregistre toutes les 5 min), si elle est plus récente
+if [ -s "$STATE/heure" ]; then
+  t="$(head -c 12 "$STATE/heure" | tr -cd 0-9)"
+  if [ -n "$t" ] && [ "$t" -gt "$(date +%s)" ]; then
+    date -s "@$t" >/dev/null && log "heure reprise : $(date '+%d/%m/%Y %H:%M')"
+  fi
+fi
+
 # --- mise à jour de l'appli interrompue (coupure de courant) : retour à la version d'avant
 /usr/local/sbin/cadre-update boot >/dev/null || log "vérification de la mise à jour impossible"
 

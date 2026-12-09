@@ -45,13 +45,17 @@ set_country() {
 }
 
 WEB_MAX=5
+WEB_SAVE="$STATE/wifi-reseaux.json"   # réseaux choisis dans l'interface, avec leur mot de passe
+CLOCK_SAVE="$STATE/heure"             # dernière heure sûre (survit à la racine en lecture seule)
 
 add_or_update() {  # add_or_update NOM_PROFIL SSID MDP PRIORITÉ
   local name="$1" ssid="$2" psk="$3" prio="$4"
   nmcli con delete "$name" >/dev/null 2>&1
   local args=(con add type wifi ifname "$IFACE" con-name "$name" ssid "$ssid"
-              connection.autoconnect yes connection.autoconnect-priority "$prio" 802-11-wireless.hidden yes)
-  if [ -n "$psk" ]; then args+=(wifi-sec.key-mgmt wpa-psk wifi-sec.psk "$psk"); fi
+              connection.autoconnect yes connection.autoconnect-priority "$prio"
+              connection.autoconnect-retries 0 802-11-wireless.hidden yes)
+  # WPA3 seul (box récentes) : SAE ; sinon WPA2 (qui couvre aussi le mode mixte WPA2/WPA3)
+  if [ -n "$psk" ]; then args+=(wifi-sec.key-mgmt "$(key_mgmt "$ssid")" wifi-sec.psk "$psk"); fi
   nmcli "${args[@]}" >/dev/null
 }
 
@@ -70,12 +74,92 @@ apply_conf() {  # WIFI_NOM, WIFI_NOM_2, WIFI_NOM_3 (+ mots de passe) → profils
   done
 }
 
+key_mgmt() {  # key_mgmt SSID → sae si le dernier scan ne voit ce réseau qu'en WPA3
+  python3 - "$1" "$RUN/wifi-scan.json" <<'PY' 2>/dev/null || echo wpa-psk
+import json, sys
+sec = [n.get("security", "") for n in json.load(open(sys.argv[2])) if n.get("ssid") == sys.argv[1]]
+print("sae" if sec and all("WPA3" in s and "WPA2" not in s and "WPA1" not in s for s in sec) else "wpa-psk")
+PY
+}
+
+web_save() {  # web_save SSID MDP | web_save --forget SSID : mots de passe gardés sur /data
+  python3 - "$WEB_SAVE" "$@" <<'PY'
+import json, os, sys, tempfile
+path, args = sys.argv[1], sys.argv[2:]
+try:
+    nets = json.load(open(path))
+except Exception:
+    nets = {}
+if args[0] == "--forget":
+    nets.pop(args[1], None)
+else:
+    nets.pop(args[0], None)
+    nets[args[0]] = args[1]  # le plus récent en dernier
+os.makedirs(os.path.dirname(path), exist_ok=True)
+fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path))
+os.fchmod(fd, 0o600)
+with os.fdopen(fd, "w") as f:
+    json.dump(nets, f, ensure_ascii=False)
+    f.flush(); os.fsync(f.fileno())
+os.replace(tmp, path)
+PY
+}
+
+restore_web() {  # recrée les profils des réseaux de l'interface qui auraient disparu
+  if [ ! -e "$WEB_SAVE" ]; then  # 1re fois : on garde les réseaux déjà enregistrés
+    nmcli -t -f NAME con show 2>/dev/null | grep '^cadre-net-' | while IFS= read -r c; do
+      s="$(nmcli -g 802-11-wireless.ssid con show "$c" 2>/dev/null)"
+      [ -n "$s" ] && web_save "$s" "$(nmcli -s -g 802-11-wireless-security.psk con show "$c" 2>/dev/null)"
+    done
+    [ -e "$WEB_SAVE" ] || echo '{}' > "$WEB_SAVE"
+  fi
+  [ -s "$WEB_SAVE" ] || return 0
+  python3 -c 'import json, sys
+for k, v in json.load(open(sys.argv[1])).items():
+    if "\0" not in k + v and "\n" not in k + v:
+        sys.stdout.write(k + "\0" + v + "\0")' "$WEB_SAVE" 2>/dev/null | while IFS= read -r -d '' ssid && IFS= read -r -d '' psk; do
+    name="$(web_name "$ssid")"
+    if ! nmcli -t -f NAME con show | grep -qx "$name"; then
+      log "Wi-Fi enregistré restauré : $ssid"
+      add_or_update "$name" "$ssid" "$psk" 20
+    fi
+  done
+}
+
+clock_synced() {
+  [ -e "$RUN/clock-set" ] || [ -e /run/systemd/timesync/synchronized ] && return 0
+  [ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" = yes ]
+}
+
+sync_clock() {  # dès que le réseau revient : heure par internet, tout de suite
+  systemctl restart systemd-timesyncd 2>/dev/null || true
+  ( sleep 60
+    clock_synced && exit 0
+    # réseau qui bloque NTP (entreprise…) : heure lue dans l'en-tête Date d'un site web
+    t="$(python3 -c 'import urllib.request, email.utils
+r = urllib.request.urlopen(urllib.request.Request("http://github.com", method="HEAD"), timeout=10)
+print(int(email.utils.parsedate_to_datetime(r.headers["Date"]).timestamp()))' 2>/dev/null)"
+    if [ -n "$t" ] && date -s "@$t" >/dev/null 2>&1; then
+      log "heure réglée par le web : $(date '+%d/%m %H:%M')"; touch "$RUN/clock-set"; save_clock
+    fi ) &
+}
+
+save_clock() {  # garde l'heure sûre sur la carte, pour repartir d'une heure proche après une coupure
+  clock_synced || return 0
+  date +%s > "$CLOCK_SAVE.tmp" && mv "$CLOCK_SAVE.tmp" "$CLOCK_SAVE"
+  command -v fake-hwclock >/dev/null && fake-hwclock save >/dev/null 2>&1
+  return 0
+}
+
 web_name() { printf 'cadre-net-%s' "$(printf '%s' "$1" | sha256sum | cut -c1-8)"; }
 
 prune_web() {  # garde les $WEB_MAX réseaux de l'interface web utilisés le plus récemment
   nmcli -t -f TIMESTAMP,NAME con show 2>/dev/null | grep ':cadre-net-' | sort -t: -k1,1nr \
     | tail -n +$((WEB_MAX + 1)) | cut -d: -f2- | while IFS= read -r c; do
-      log "réseau oublié : $c"; nmcli con delete "$c" >/dev/null 2>&1
+      log "réseau oublié : $c"
+      s="$(nmcli -g 802-11-wireless.ssid con show "$c" 2>/dev/null)"
+      [ -n "$s" ] && web_save --forget "$s"
+      nmcli con delete "$c" >/dev/null 2>&1
     done
 }
 
@@ -137,6 +221,7 @@ case "${1:-daemon}" in
     add_or_update "$name" "$ssid" "$psk" 20
     if nmcli con up "$name" >/dev/null 2>&1 && wait_connected 20; then
       log "connecté à $ssid"
+      web_save "$ssid" "$psk"
       prune_web
     else
       log "connexion à $ssid impossible"
@@ -148,27 +233,37 @@ case "${1:-daemon}" in
   daemon)
     rm -f "$RUN/ap-mode" "$RUN/connecting"
     for _ in $(seq 30); do nmcli general status >/dev/null 2>&1 && break; sleep 1; done
-    if has_wifi; then set_country; apply_conf; up_known & fi
+    if has_wifi; then set_country; apply_conf; restore_web; up_known & fi
     # délai de grâce : Ethernet / Wi-Fi connu
     grace="$(conf DELAI_POINT_ACCES)"; grace="${grace:-60}"
     wait_connected "$grace" && log "réseau OK"
     ap_since=0
+    was_connected=0
+    clock_at=0
     while true; do
+      if [ $(( $(date +%s) - clock_at )) -ge 300 ] || [ "$(date +%s)" -lt "$clock_at" ]; then
+        save_clock; clock_at=$(date +%s)
+      fi
       if [ -e "$RUN/connecting" ] && [ $(( $(date +%s) - $(cat "$RUN/connecting") )) -lt 90 ]; then
         sleep 5; continue
       fi
       if connected; then
         if [ -e "$RUN/ap-mode" ] || ap_active; then ap_stop; fi
+        if [ $was_connected = 0 ]; then was_connected=1; sync_clock; fi
         sleep 10; continue
       fi
+      was_connected=0
       if ! has_wifi; then sleep 10; continue; fi
       if ! ap_active; then
         scan
         ap_start && ap_since=$(date +%s)
         sleep 10; continue
       fi
-      # en mode point d'accès depuis 5 min sans personne connecté : on réessaie les réseaux connus
-      if [ $(( $(date +%s) - ap_since )) -gt 300 ] && [ "$(ap_clients)" = 0 ]; then
+      # en mode point d'accès : on réessaie les réseaux connus (box allumée après le cadre,
+      # retour à la maison…) toutes les 2 min, ou toutes les 15 min si un téléphone est
+      # connecté au point d'accès (il perd alors le Wi-Fi du cadre une minute au plus)
+      waited=$(( $(date +%s) - ap_since ))
+      if [ $waited -lt 0 ] || [ $waited -gt 120 -a "$(ap_clients)" = 0 ] || [ $waited -gt 900 ]; then
         log "nouvel essai des réseaux connus"
         ap_stop
         up_known &

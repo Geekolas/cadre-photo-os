@@ -12,6 +12,11 @@ mkdir -p "$OUT"
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 cp -a rootfs/opt/cadre/. "$STAGE/"
+# fichiers système réinstallés par l'appli au démarrage (Wi-Fi, heure) : voir
+# cadre_common.SYSTEM_FILES ; le reste du système ne change qu'en reflashant
+for f in usr/local/sbin/cadre-wifi usr/local/sbin/cadre-boot etc/systemd/timesyncd.conf.d/cadre.conf; do
+  install -D -m "$(stat -c %a "rootfs/$f")" "rootfs/$f" "$STAGE/systeme/$f"
+done
 find "$STAGE" \( -name __pycache__ -o -name '*.pyc' \) -prune -exec rm -rf {} +
 echo "$VERSION" > "$STAGE/VERSION"
 # format 1 : remplace seulement /opt/cadre (paquets système inchangés)

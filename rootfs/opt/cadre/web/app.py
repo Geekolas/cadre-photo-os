@@ -1365,7 +1365,21 @@ def caption(n):
     return cc.caption_from_name(n)
 
 
+def _sync_system():
+    """Wi-Fi et heure : les scripts système suivent les mises à jour par internet."""
+    try:
+        units = cc.sync_system_files()
+        if units:
+            print("[cadre-web] fichiers système mis à jour, relance de :", " ".join(units), flush=True)
+            subprocess.run(["systemctl", "daemon-reload"], timeout=60)
+            subprocess.run(["systemctl", "restart", "--no-block", *units], timeout=60)
+    except Exception as e:
+        print("[cadre-web] fichiers système non mis à jour :", e, flush=True)
+
+
 if __name__ == "__main__":
+    if ON_DEVICE:
+        threading.Thread(target=_sync_system, daemon=True).start()
     recevoir.start(_import_received, _notify_received)
     port = int(os.environ.get("CADRE_PORT", "80"))
     try:
