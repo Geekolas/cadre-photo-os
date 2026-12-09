@@ -116,6 +116,11 @@ def test_web_upload():
     s = cc.load_settings()
     assert s["video_max"] == 120 and s["video_sound"] is False
     assert 'name="video_max"' in c.get("/reglages").get_data(as_text=True)
+    assert cc.load_settings()["video_repeat"] == "1"  # par défaut : une seule fois
+    c.post("/reglages", data={"csrf": H["X-Csrf"], "interval": "15", "interval_unit": "1", "video_repeat": "photo"})
+    assert cc.load_settings()["video_repeat"] == "photo"
+    c.post("/reglages", data={"csrf": H["X-Csrf"], "interval": "15", "interval_unit": "1", "video_repeat": "99"})
+    assert cc.load_settings()["video_repeat"] == "photo"  # valeur inconnue ignorée
     # masquer puis réafficher une vidéo
     r = c.post("/api/photos", json={"action": "hide", "album": cc.DEFAULT_ALBUM, "names": [name]}, headers=H)
     assert r.get_json()["done"] == 1 and name in cc.list_hidden()[cc.DEFAULT_ALBUM]
@@ -162,8 +167,10 @@ def test_recevoir_video():
 
 
 FAKE_MPV = r'''#!/usr/bin/env python3
-import json, os, signal, socket, sys
+import json, os, signal, socket, sys, time
 log = os.environ["FAKE_MPV_LOG"]
+length = float(os.environ.get("FAKE_MPV_LEN") or 0)  # durée simulée (0 : pas de fin connue)
+t0 = time.monotonic()
 sock = [a.split("=", 1)[1] for a in sys.argv if a.startswith("--input-ipc-server=")][0]
 open(log, "a").write(json.dumps({"args": sys.argv[1:]}) + "\n")
 signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
@@ -175,6 +182,12 @@ while True:
     data = "true" if "vo-configured" in line else ("false" if os.environ.get("FAKE_MPV_NOVO") else "null")
     if os.environ.get("FAKE_MPV_NOVO") and "vo-configured" in line:
         data = "false"
+    if "eof-reached" in line:
+        data = "true" if length and time.monotonic() - t0 >= length else "false"
+        if not length and os.environ.get("FAKE_MPV_NOIPC_EOF"):
+            data = "null"
+    if '"seek"' in line:
+        t0 = time.monotonic()
     c.sendall(('{"event":"x"}\n{"error":"success","data":%s}\n' % data).encode()); c.close()
 '''
 
@@ -241,13 +254,32 @@ def test_lecture():
     st_s = cc.load_settings()
     r, st, lines = run(st_s, [(2.8, lambda: cc.save_settings(dict(st_s, rotation=180)))], length=30)
     assert r == ("settings", None), r
-    # vidéo courte : en boucle jusqu'à la durée d'une photo, en finissant son tour
-    assert slideshow.video_play_time(2, 5) == 6 and slideshow.video_play_time(40, 15) == 40
+    # durée de passage = durée de la vidéo, répétée selon le réglage
+    assert slideshow.video_play_time(2, 15) == 2 and slideshow.video_play_time(40, 15) == 40
+    assert slideshow.video_play_time(2, 15, "3") == 6
+    assert slideshow.video_play_time(2, 5, "photo") == 6 and slideshow.video_play_time(40, 15, "photo") == 40
+    assert slideshow.video_plays(2, 15, "bizarre") == 1
     s = cc.load_settings()
-    s.update(rotation=0)
+    s.update(rotation=0, interval=15)
+    os.environ["FAKE_MPV_LEN"] = "1.5"
+    for repeat, seeks, lo, hi in (("1", 0, 1.4, 3.5), ("3", 2, 4.4, 7), ("photo", 0, 1.4, 3.5)):
+        if repeat == "photo":
+            s["interval"] = 5  # 1,5 s × 4 tours = 6 s ≥ 5 s
+            seeks, lo, hi = 3, 5.9, 9
+        s["video_repeat"] = repeat
+        t0 = time.monotonic()
+        r, st, lines = run(s, [], length=1.5)
+        took = time.monotonic() - t0
+        n_seek = sum(1 for x in lines if x.get("command", [None])[0] == "seek")
+        assert r == ("end", None) and n_seek == seeks and lo <= took < hi, (repeat, r, n_seek, took)
+    os.environ.pop("FAKE_MPV_LEN")
+    # mpv ne dit pas où il en est : d'après l'horloge (durée de la vidéo)
+    os.environ["FAKE_MPV_NOIPC_EOF"] = "1"
+    s["video_repeat"], s["interval"] = "1", 15
     t0 = time.monotonic()
     r, st, lines = run(s, [], length=1.5)
-    assert r == ("end", None) and 5 <= time.monotonic() - t0 < 9, time.monotonic() - t0
+    os.environ.pop("FAKE_MPV_NOIPC_EOF")
+    assert r == ("end", None) and time.monotonic() - t0 < 5, time.monotonic() - t0
     # mpv installé pendant que l'afficheur tourne (cadre mis à jour par internet) : trouvé ensuite
     del os.environ["CADRE_MPV"]
     old_which = slideshow.shutil.which
