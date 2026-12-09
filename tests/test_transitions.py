@@ -141,11 +141,12 @@ def test_rendu_gpu():
     assert x_edge2 < PW // 2 - 20, x_edge2
     # le zoom avance tout seul (fil de dessin) pendant que le diaporama fait autre chose
     import time
-    b.present(gpu.Scene(photo, None, dict(m2, t0=time.monotonic(), dur=0.6)))
+    b.present(gpu.Scene(photo, None, dict(m2, t0=time.monotonic(), dur=1.5)))
     e0 = next(x for x in range(PW) if b.read_pixels().getpixel((x, PH // 2))[2] > 128)
-    time.sleep(0.8)
+    time.sleep(1.8)
     e1 = next(x for x in range(PW) if b.read_pixels().getpixel((x, PH // 2))[2] > 128)
-    assert e0 > PW // 2 - 15 and e1 < PW // 2 - 20, (e0, e1)
+    # (temps réel : la 1re lecture peut arriver un peu après le début)
+    assert e0 > e1 + 10 and abs(e1 - x_edge2) <= 1, (e0, e1, x_edge2)
     # nouvelle minute : seul le calque change
     b.update_overlay((Image.new("RGBA", (20, 10), RED + (255,)), (5, 5)))
     assert close(b.read_pixels().getpixel((10, 8)), RED)
