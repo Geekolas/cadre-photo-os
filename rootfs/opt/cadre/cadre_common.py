@@ -21,6 +21,9 @@ CURRENT_FILE = os.path.join(RUN_DIR, "current.json")
 SCREEN_FILE = os.path.join(RUN_DIR, "screen.json")
 AP_FILE = os.path.join(RUN_DIR, "ap-mode")
 WIFI_SCAN_FILE = os.path.join(RUN_DIR, "wifi-scan.json")
+ALIVE_FILE = os.path.join(RUN_DIR, "slideshow-alive")        # touché par l'afficheur toutes les ~5 s
+DISPLAY_ERROR_FILE = os.path.join(RUN_DIR, "display-error.json")  # aucune sortie d'affichage
+CLOCK_SET_FILE = os.path.join(RUN_DIR, "clock-set")          # heure donnée par un téléphone
 
 # mises à jour par internet (voir /usr/local/sbin/cadre-update) : l'appli seule, hors photos
 APP_UPDATE_DIR = os.environ.get("CADRE_APP_DIR", os.path.join(DATA_DIR, "app"))
@@ -268,6 +271,27 @@ def read_boot_conf(path=None):
     except OSError:
         pass
     return conf
+
+
+def clock_trusted():
+    """L'heure du cadre est-elle sûre ? Le Pi n'a pas d'horloge à pile : sans internet
+    (point d'accès, réseau qui bloque NTP), il repart de l'heure enregistrée avant
+    l'arrêt, qui peut être fausse de plusieurs heures. L'heure est sûre si elle a été
+    synchronisée par internet, ou donnée par le téléphone d'un utilisateur."""
+    forced = os.environ.get("CADRE_CLOCK_SYNC")
+    if forced is not None:  # tests
+        return forced == "1"
+    if os.path.exists(CLOCK_SET_FILE) or os.path.exists("/run/systemd/timesync/synchronized"):
+        return True
+    import subprocess
+    try:
+        out = subprocess.run(["timedatectl", "show", "-p", "NTPSynchronized", "--value"],
+                             capture_output=True, text=True, timeout=5).stdout.strip()
+    except FileNotFoundError:
+        return True  # pas de systemd (ordinateur de développement) : on fait confiance
+    except Exception:
+        return False
+    return out == "yes"
 
 
 def is_yes(v):

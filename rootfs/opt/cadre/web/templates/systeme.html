@@ -14,7 +14,9 @@
           <div class="jauge" aria-hidden="true"><i style="width:{{ ((total - free) / total * 100)|round|int if total else 0 }}%"></i></div></div>
         {% if screen.width %}<div class="stat"><b>{{ screen.width }}×{{ screen.height }}</b><span>écran ({{ screen.backend }})</span></div>{% endif %}
       </div>
-      <p style="margin-top:16px">Adresse : <a href="http://{{ hostname }}.local">http://{{ hostname }}.local</a>
+      <p style="margin-top:16px">Heure du cadre : <b>{{ clock.now }}</b>
+        {% if not clock.sync %}<span class="muted">(pas encore réglée par internet : le cadre prend l'heure de votre téléphone quand vous ouvrez l'accueil, et ne se met pas en veille tant qu'elle n'est pas sûre)</span>{% endif %}</p>
+      <p>Adresse : <a href="http://{{ hostname }}.local">http://{{ hostname }}.local</a>
         {% for ip in ips %}<span class="muted">ou</span> <a href="http://{{ ip }}">http://{{ ip }}</a> {% endfor %}</p>
     </div>
   </section>
@@ -87,10 +89,19 @@
     <div class="sect-head"><h2>Alimentation</h2><p>Après « Éteindre », il faut débrancher puis rebrancher le cadre pour le rallumer.</p></div>
     <div class="sect-body row">
       <button onclick="sys('reboot')">Redémarrer</button>
+      <button onclick="restartDisplay()">Relancer l'affichage</button>
       <button class="danger" onclick="sys('poweroff')">Éteindre</button>
       <a href="/deconnexion" style="margin-left:auto">Se déconnecter</a>
     </div>
   </section>
+
+  {% if journal %}
+  <section class="sect">
+    <div class="sect-head"><h2>Journal</h2><p>Les derniers messages de l'affichage et du Wi-Fi, utiles en cas de panne.</p></div>
+    <div class="sect-body"><details><summary>Afficher le journal</summary>
+      <pre style="white-space:pre-wrap;font-size:12px;max-height:420px;overflow:auto">{{ journal }}</pre></details></div>
+  </section>
+  {% endif %}
 </div>
 {% endblock %}
 {% block scripts %}
@@ -156,6 +167,7 @@ async function majHeure() {
 }
 async function majAuto(on) { await api("/api/maj", {action: "auto", on}); toast(on ? "Mises à jour automatiques activées." : "Mises à jour automatiques désactivées."); }
 {% if maj.busy %}majFollow("{{ maj.version }}");{% endif %}
+async function restartDisplay() { await api("/api/system", {action: "restart_display"}); toast("L'affichage redémarre."); }
 async function sys(a) { if (confirm(a === "reboot" ? "Redémarrer le cadre ?" : "Éteindre le cadre ? Il faudra le débrancher puis le rebrancher pour le rallumer.")) { await api("/api/system", {action: a}); toast(a === "reboot" ? "Le cadre redémarre." : "Le cadre s'éteint."); } }
 </script>
 {% endblock %}

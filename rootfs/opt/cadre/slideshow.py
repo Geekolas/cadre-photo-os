@@ -826,6 +826,42 @@ def in_schedule(s, now=None):
     return t >= on or t < off  # plage qui passe minuit
 
 
+_clock_cache = [0, False]
+
+
+def clock_ok():
+    """cc.clock_trusted(), revérifié au plus toutes les 30 s."""
+    if time.time() - _clock_cache[0] > 30 or _clock_cache[0] > time.time():
+        _clock_cache[:] = [time.time(), cc.clock_trusted()]
+    return _clock_cache[1]
+
+
+def should_sleep(s, wake_until=0):
+    """Écran éteint par le planning ? Jamais si l'heure n'est pas sûre (sans internet,
+    le cadre peut se croire en pleine nuit et rester noir), ni pendant un réveil manuel."""
+    if in_schedule(s) or time.monotonic() < wake_until:
+        return False
+    return clock_ok()
+
+
+_alive = [0]
+
+
+def heartbeat():
+    """Signe de vie pour l'interface web (l'afficheur tourne et lit les commandes)."""
+    if time.time() - _alive[0] >= 5 or _alive[0] > time.time():
+        _alive[0] = time.time()
+        try:
+            with open(cc.ALIVE_FILE, "w") as f:
+                f.write("%d\n" % os.getpid())
+        except OSError:
+            pass
+
+
+WAKE_CMDS = ("next", "prev", "toggle", "resume")
+MANUAL_WAKE = 30 * 60  # un bouton touché pendant la veille rallume l'écran 30 min
+
+
 def parse_show(cmd):
     """"show:["album", "photo"]" → (album, photo) si la photo existe, sinon None."""
     try:
@@ -874,7 +910,22 @@ def main():
     if args.test_output:
         backend = FileBackend(args.test_output, tuple(map(int, args.test_size.split("x"))))
     else:
-        backend = open_backend(args.backend)
+        try:
+            backend = open_backend(args.backend)
+        except Exception as e:
+            # écran débranché ou éteint au démarrage… : l'interface web l'indique,
+            # et systemd relance l'afficheur (on attend un peu pour ne pas boucler vite)
+            log(str(e))
+            try:
+                cc.write_json(cc.DISPLAY_ERROR_FILE, {"error": str(e)[:300], "at": time.time()})
+            except OSError:
+                pass
+            time.sleep(10)
+            raise
+    try:
+        os.unlink(cc.DISPLAY_ERROR_FILE)
+    except OSError:
+        pass
     phys = backend.size
     try:
         cc.write_json(cc.SCREEN_FILE, {"width": phys[0], "height": phys[1], "backend": backend.name})
@@ -893,8 +944,10 @@ def main():
     current = current2 = None  # photo(s) affichée(s)
     show_next = "next"
     requested = None  # photo demandée depuis l'interface web
+    wake_until = 0  # réveil manuel pendant la veille du planning
 
     while True:
+        heartbeat()
         # réglages relus à chaud
         try:
             m = os.path.getmtime(cc.SETTINGS_FILE)
@@ -908,14 +961,32 @@ def main():
             n = pl.scan(s)
             last_scan = time.time()
 
-        if not in_schedule(s):
+        if should_sleep(s, wake_until):
             if not blanked:
                 backend.show(Image.new("RGB", phys))
                 backend.blank(True)
                 blanked = True
                 prev_frame = None
-                log("mise en veille (planning)")
-            time.sleep(5)
+                log("mise en veille (planning, il est %s)" % time.strftime("%H:%M"))
+                try:
+                    cc.write_json(cc.CURRENT_FILE, {
+                        "sleeping": True, "wake_at": s.get("schedule_on"),
+                        "clock": time.strftime("%H:%M"), "since": time.time(), "count": n})
+                except OSError:
+                    pass
+            # les boutons de l'interface restent actifs : ils rallument l'écran
+            cmd = read_cmd()
+            if cmd in WAKE_CMDS or (cmd and cmd.startswith("show:")):
+                wake_until = time.monotonic() + MANUAL_WAKE
+                if cmd.startswith("show:"):
+                    requested = parse_show(cmd)
+                elif cmd == "prev":
+                    show_next = "prev"
+                log("réveil manuel pendant la veille (%s)" % cmd)
+                continue
+            if cmd == "reload":
+                last_scan = 0
+            time.sleep(1)
             continue
         if blanked:
             backend.blank(False)
@@ -995,9 +1066,10 @@ def main():
         interval = max(5, min(86400, int(s.get("interval", 15) or 15)))
         if n == 0:
             interval = 10  # écran d'accueil : on revérifie souvent (nouvelles photos, IP)
-        t_end = time.time() + interval
+        t_end = time.monotonic() + interval
         ap_was = os.path.exists(cc.AP_FILE)
         while True:
+            heartbeat()
             if backend.poll_quit():
                 return
             cmd = read_cmd()
@@ -1016,7 +1088,7 @@ def main():
                 if was and not paused:
                     # reprise : la photo reste affichée une durée complète (le temps passé
                     # en pause, ou depuis un changement forcé pendant la pause, ne compte pas)
-                    t_end = time.time() + interval
+                    t_end = time.monotonic() + interval
                 if current:
                     cc.write_json(cc.CURRENT_FILE, {
                         "album": current[0], "photo": current[1],
@@ -1037,9 +1109,9 @@ def main():
                 n = pl.scan(s)
                 if n > 0:
                     break
-            if not paused and time.time() >= t_end:
+            if not paused and time.monotonic() >= t_end:
                 break
-            if not in_schedule(s):
+            if should_sleep(s, wake_until):
                 break
             if os.path.exists(cc.AP_FILE) != ap_was:
                 break  # Wi-Fi perdu ou retrouvé : on met l'écran à jour tout de suite
