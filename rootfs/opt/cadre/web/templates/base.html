@@ -76,6 +76,10 @@ document.querySelectorAll('input[type=password]').forEach(i => {
   if (i.form) i.form.addEventListener("submit", () => { i.type = "password"; maj(); });
   maj(); w.append(b);
 });
+{% if me and not me.guest and request.path != '/' %}
+// sans internet, le cadre prend l'heure du téléphone (l'accueil le fait déjà toutes les 5 s)
+fetch("/api/now?t=" + Date.now()).catch(() => {});
+{% endif %}
 </script>
 {% block scripts %}{% endblock %}
 </body>

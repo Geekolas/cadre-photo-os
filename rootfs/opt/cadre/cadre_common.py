@@ -294,6 +294,47 @@ def clock_trusted():
     return out == "yes"
 
 
+# Fichiers système livrés avec les mises à jour par internet (dossier systeme/ du
+# paquet) : chemin, droits, service à relancer quand le fichier change.
+SYSTEM_FILES = [
+    ("usr/local/sbin/cadre-wifi", 0o755, "cadre-network"),
+    ("usr/local/sbin/cadre-boot", 0o755, None),
+    ("etc/systemd/timesyncd.conf.d/cadre.conf", 0o644, "systemd-timesyncd"),
+]
+
+
+def sync_system_files(app_dir=None, root=None):
+    """Installe les fichiers système fournis par la version de l'appli qui tourne,
+    s'ils diffèrent de ceux du système. Renvoie les services à relancer."""
+    import subprocess
+    app_dir = app_dir or os.path.dirname(os.path.abspath(__file__))
+    root = root or os.environ.get("CADRE_ROOT", "/")
+    restart = []
+    for rel, mode, unit in SYSTEM_FILES:
+        src = os.path.join(app_dir, "systeme", rel)
+        dst = os.path.join(root, rel)
+        try:
+            with open(src, "rb") as f:
+                new = f.read()
+        except OSError:
+            continue  # version sans ce fichier (image d'origine) : rien à faire
+        try:
+            with open(dst, "rb") as f:
+                if f.read() == new:
+                    continue
+        except OSError:
+            pass
+        if mode & 0o100 and new.startswith(b"#!/bin/bash"):
+            # script abîmé : on garde l'ancien plutôt que de casser le Wi-Fi
+            if subprocess.run(["bash", "-n", src], capture_output=True).returncode != 0:
+                continue
+        atomic_write(dst, new)  # nouveau fichier puis rename : un script en cours n'est pas touché
+        os.chmod(dst, mode)
+        if unit and unit not in restart:
+            restart.append(unit)
+    return restart
+
+
 def is_yes(v):
     return str(v).strip().lower() in ("1", "oui", "yes", "true", "vrai", "on")
 
