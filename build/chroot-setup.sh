@@ -12,6 +12,7 @@ apt-get install -y --no-install-recommends \
   python3 python3-flask python3-waitress python3-pil python3-numpy python3-qrcode \
   python3-pygame fonts-dejavu-core \
   libheif-examples libheif1 \
+  ffmpeg mpv \
   avahi-daemon libnss-mdns network-manager dnsmasq-base iw rfkill wireless-regdb \
   cloud-guest-utils e2fsprogs
 # racine en lecture seule (option LECTURE_SEULE de cadre.txt)

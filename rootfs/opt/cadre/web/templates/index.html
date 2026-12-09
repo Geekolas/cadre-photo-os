@@ -10,6 +10,7 @@
       <div class="vide" id="now-vide">Écran d'accueil</div>
     </div>
     <span class="badge" id="now-pause" hidden>En pause</span>
+    <span class="badge badge-video" id="now-video" hidden><svg class="i"><use href="#i-video"/></svg>Vidéo</span>
   </div>
   <div>
     <h2>Sur le cadre en ce moment</h2>
@@ -19,6 +20,7 @@
       <button class="rond" onclick="ctl('prev')" title="Photo précédente" aria-label="Photo précédente"><svg class="i"><use href="#i-prec"/></svg></button>
       <button class="rond fort" onclick="ctl('toggle')" id="pp" title="Mettre en pause" aria-label="Mettre en pause"><svg class="i"><use href="#i-pause"/></svg></button>
       <button class="rond" onclick="ctl('next')" title="Photo suivante" aria-label="Photo suivante"><svg class="i"><use href="#i-suiv"/></svg></button>
+      <button class="rond son" onclick="toggleSound()" id="son" title="Son des vidéos" aria-label="Son des vidéos"><svg class="i"><use href="#i-muet"/></svg></button>
       {% if me.admin %}<span class="sep"></span>
       <button class="small" onclick="if(confirm('Masquer cette photo ? Elle ne sera plus diffusée (vous pourrez la réafficher depuis « Photos masquées »).'))ctl('hide')" title="Retirer cette photo du diaporama sans la supprimer"><svg class="i"><use href="#i-cache"/></svg>Masquer cette photo</button>{% endif %}
     </div>
@@ -44,8 +46,8 @@
       {% if me.admin %}· <a href="/reglages#diffusion">choisir les albums diffusés</a>{% endif %}</p>
   </div>
   <label class="btn primary" id="drop" title="Ou glissez-déposez des photos n'importe où sur la page">
-    <input type="file" id="files" accept="image/*,.heic,.heif" multiple hidden>
-    <svg class="i"><use href="#i-envoi"/></svg>Ajouter des photos
+    <input type="file" id="files" accept="image/*,video/*,.heic,.heif" multiple hidden>
+    <svg class="i"><use href="#i-envoi"/></svg>Ajouter photos et vidéos
   </label>
   <details class="menu">
     <summary class="btn btn-icone" title="Plus d'actions" aria-label="Plus d'actions"><svg class="i"><use href="#i-plus-h"/></svg></summary>
@@ -60,6 +62,7 @@
 </div>
 {% if nb_masquees %}<a class="masquees-lien" href="/masquees"><svg class="i"><use href="#i-cache"/></svg>{{ nb_masquees }} photo{{ 's' if nb_masquees > 1 }} masquée{{ 's' if nb_masquees > 1 }} : voir et réafficher</a>{% endif %}
 
+<div class="videos-attente" id="vatt" hidden></div>
 <div class="envoi" id="prog" hidden><span id="progtxt"></span><progress id="bar" max="100" value="0"></progress></div>
 <p id="uperr" class="err" hidden></p>
 
@@ -67,8 +70,9 @@
 <p class="muted small">Touchez une photo pour la voir en grand et l'afficher sur le cadre. Touchez son rond pour la sélectionner.</p>
 <div class="grid">
   {% for p in photos %}
-  <figure data-name="{{ p }}" data-by="{{ by[p].name or '' }}" class="{{ 'mine' if by[p].mine }}" onclick="tapPhoto(this, event)">
+  <figure data-name="{{ p }}" data-by="{{ by[p].name or '' }}" class="{{ 'mine' if by[p].mine }}{{ ' video' if p is video }}" onclick="tapPhoto(this, event)">
     <img loading="lazy" src="/vignette/{{ album|urlencode }}/{{ p|urlencode }}" alt="">
+    {% if p is video %}<span class="joue" aria-label="Vidéo"><svg class="i"><use href="#i-lecture"/></svg></span>{% endif %}
     {% if by[p].mine %}<button class="pick" title="Sélectionner" aria-label="Sélectionner"></button>{% endif %}
     <figcaption>{{ p|caption }}{% if by[p].name %} · {{ by[p].name }}{% endif %}</figcaption>
   </figure>
@@ -78,7 +82,7 @@
 <label class="vide-album" for="files">
   <svg class="i" style="width:32px;height:32px"><use href="#i-photos"/></svg>
   <b>Aucune photo dans « {{ album }} » pour l'instant</b>
-  <span>Touchez ici pour en ajouter, ou glissez-les sur la page. JPEG, PNG, WebP et HEIC (iPhone).</span>
+  <span>Touchez ici pour en ajouter, ou glissez-les sur la page. JPEG, PNG, WebP, HEIC (iPhone) et vidéos.</span>
 </label>
 {% endif %}
 
@@ -89,7 +93,7 @@
   <button class="danger" onclick="bulk('delete')">Supprimer</button>
   <button onclick="clearSel()" title="Annuler la sélection" aria-label="Annuler la sélection"><svg class="i"><use href="#i-fermer"/></svg></button>
 </div>
-<div class="voile" id="voile" hidden>Déposez vos photos<br>pour les ajouter à « {{ album }} »</div>
+<div class="voile" id="voile" hidden>Déposez vos photos et vidéos<br>pour les ajouter à « {{ album }} »</div>
 {% endif %}
 
 <div id="viewer" class="viewer" hidden role="dialog" aria-modal="true" aria-label="Photo">
@@ -100,6 +104,7 @@
   <div class="vstage">
     <button class="vnav" id="v-prev" onclick="step(-1)" aria-label="Photo précédente"><svg class="i"><use href="#i-prec"/></svg></button>
     <img id="v-img" alt="">
+    <video id="v-vid" controls playsinline preload="metadata" hidden></video>
     <button class="vnav" id="v-next" onclick="step(1)" aria-label="Photo suivante"><svg class="i"><use href="#i-suiv"/></svg></button>
   </div>
   <div class="vbar">
@@ -140,12 +145,54 @@ async function refreshNow() {
         + ". Touchez ‹, › ou ⏯ pour le rallumer maintenant (30 min).";
     }
     $("now-pause").hidden = !j.paused;
+    $("now-video").hidden = !(j.video && j.photo);
+    SON = !!j.sound; updSound();
     const pp = $("pp"), lab = j.paused ? "Reprendre le diaporama" : "Mettre en pause";
     pp.innerHTML = '<svg class="i"><use href="#i-' + (j.paused ? "lecture" : "pause") + '"/></svg>';
     pp.title = lab; pp.setAttribute("aria-label", lab);
   } catch (e) {}
 }
 refreshNow(); setInterval(refreshNow, 5000);
+
+// Son des vidéos : coupé ou activé (le cadre l'applique tout de suite, même en pleine vidéo)
+let SON = false;
+function updSound() {
+  const b = $("son"), lab = SON ? "Son des vidéos activé : toucher pour le couper" : "Son des vidéos coupé : toucher pour l'activer";
+  b.innerHTML = '<svg class="i"><use href="#i-' + (SON ? "son" : "muet") + '"/></svg>';
+  b.title = lab; b.setAttribute("aria-label", lab); b.setAttribute("aria-pressed", SON); b.classList.toggle("actif", SON);
+}
+async function toggleSound() {
+  const j = await api("/api/control", {cmd: "sound", on: !SON});
+  SON = j.sound; updSound(); toast(SON ? "Son des vidéos activé." : "Son des vidéos coupé.");
+}
+
+// Vidéos en préparation dans cet album (conversion en tâche de fond sur le cadre)
+let VATT = 0;
+async function refreshVideos() {
+  if (!ALBUM) return;
+  try {
+    const j = await (await fetch("/api/videos?album=" + encodeURIComponent(ALBUM))).json(), box = $("vatt");
+    const n = j.pending.length;
+    if (VATT && n < VATT) { toastApres("Préparation de la vidéo terminée."); location.reload(); return; }
+    VATT = n;
+    box.hidden = !n && !j.errors.length;
+    box.innerHTML = "";
+    j.pending.forEach(v => {
+      const d = document.createElement("div"); d.className = "va";
+      d.innerHTML = '<svg class="i"><use href="#i-video"/></svg>';
+      const t = document.createElement("span");
+      t.textContent = v.file + " : " + (v.active ? "préparation en cours" + (v.progress ? " (" + v.progress + " %)" : "…") : "en attente");
+      d.append(t);
+      if (v.active) { const p = document.createElement("progress"); p.max = 100; p.value = v.progress; d.append(p); }
+      box.append(d);
+    });
+    if (n && j.message) { const m = document.createElement("p"); m.className = "aide"; m.textContent = j.message; box.append(m); }
+    else if (n) { const m = document.createElement("p"); m.className = "aide"; m.textContent = "Le cadre prépare les vidéos pour son écran. Comptez de quelques secondes à quelques minutes par vidéo (plus pour les vidéos 4K ou d'iPhone)."; box.append(m); }
+    j.errors.forEach(e => { const m = document.createElement("p"); m.className = "err"; m.textContent = e.file + " : " + e.error; box.append(m); });
+    if (n) setTimeout(refreshVideos, 4000);
+  } catch (e) {}
+}
+refreshVideos();
 
 async function newAlbum() { const n = prompt("Nom du nouvel album"); if (n) { const j = await api("/api/albums", {action: "create", name: n}); location = "/?album=" + encodeURIComponent(j.album); } }
 async function renameAlbum() { const n = prompt("Nouveau nom de l'album", ALBUM); if (n && n !== ALBUM) { const j = await api("/api/albums", {action: "rename", name: ALBUM, new: n}); location = "/?album=" + encodeURIComponent(j.album); } }
@@ -180,12 +227,19 @@ function openNow(k) {
   if (NOW.photo2) l.push({album: NOW.album2, photo: NOW.photo2});  // deux photos à l'écran
   openViewer(l, k && l[k] ? k : 0);
 }
-function closeViewer() { $("viewer").hidden = true; document.body.style.overflow = ""; }
+function closeViewer() { $("v-vid").pause(); $("viewer").hidden = true; document.body.style.overflow = ""; }
 function step(d) { const k = V.i + d; if (k >= 0 && k < V.list.length) { V.i = k; render(); } }
+const isVideo = n => /\.mp4$/i.test(n);
 function render() {
-  const p = V.list[V.i], img = $("v-img");
-  img.src = vurl("vignette", p);  // la vignette d'abord, la photo en grand dès qu'elle est chargée
-  const full = new Image(); full.onload = () => { if (V.list[V.i] === p) img.src = full.src; }; full.src = vurl("photo", p);
+  const p = V.list[V.i], img = $("v-img"), vid = $("v-vid");
+  vid.pause();
+  img.hidden = isVideo(p.photo); vid.hidden = !isVideo(p.photo);
+  if (isVideo(p.photo)) { vid.poster = vurl("vignette", p); vid.src = vurl("photo", p); }
+  else {
+    vid.removeAttribute("src"); vid.load();
+    img.src = vurl("vignette", p);  // la vignette d'abord, la photo en grand dès qu'elle est chargée
+    const full = new Image(); full.onload = () => { if (V.list[V.i] === p) img.src = full.src; }; full.src = vurl("photo", p);
+  }
   $("v-txt").textContent = p.album + " · " + caption(p.photo) + (p.by ? " · " + p.by : "") + (V.list.length > 1 ? "  (" + (V.i + 1) + "/" + V.list.length + ")" : "");
   $("v-prev").style.visibility = V.i > 0 ? "" : "hidden";
   $("v-next").style.visibility = V.i < V.list.length - 1 ? "" : "hidden";
@@ -238,22 +292,27 @@ function sendOne(file, onprog) {
     const fd = new FormData(); fd.append("album", ALBUM); fd.append("photos", file);
     const x = new XMLHttpRequest(); x.open("POST", "/api/upload"); x.setRequestHeader("X-Csrf", CSRF);
     x.upload.onprogress = e => e.lengthComputable && onprog(e.loaded / e.total);
-    x.onload = () => { let j = {}; try { j = JSON.parse(x.responseText); } catch (e) {} res(x.status === 200 ? null : ((j.errors && j.errors[0] && j.errors[0].error) || ("erreur " + x.status))); };
-    x.onerror = () => res("connexion perdue");
+    x.onload = () => { let j = {}; try { j = JSON.parse(x.responseText); } catch (e) {}
+      if (x.status === 413) return res({err: "fichier trop gros (600 Mo au plus)"});
+      res(x.status === 200 ? {queued: (j.queued || []).length} : {err: (j.errors && j.errors[0] && j.errors[0].error) || ("erreur " + x.status)}); };
+    x.onerror = () => res({err: "connexion perdue"});
     x.send(fd);
   });
 }
 async function upload(files) {
   if (!files.length) return;
   const bar = $("bar"), txt = $("progtxt"), err = $("uperr");
-  $("prog").hidden = false; const errs = [];
+  $("prog").hidden = false; const errs = []; let vids = 0;
   for (let i = 0; i < files.length; i++) {
-    txt.textContent = "Envoi de la photo " + (i + 1) + " sur " + files.length;
-    const e = await sendOne(files[i], p => bar.value = ((i + p) / files.length) * 100);
-    if (e) errs.push(files[i].name + " : " + e);
+    txt.textContent = "Envoi " + (files.length > 1 ? "du fichier " + (i + 1) + " sur " + files.length : "en cours");
+    const r = await sendOne(files[i], p => bar.value = ((i + p) / files.length) * 100);
+    if (r.err) errs.push(files[i].name + " : " + r.err); else vids += r.queued;
   }
-  const ok = files.length - errs.length;
-  bar.value = 100; txt.textContent = ok + " photo" + (ok > 1 ? "s ajoutées" : " ajoutée");
+  const ok = files.length - errs.length - vids;
+  bar.value = 100;
+  txt.textContent = [ok ? ok + " photo" + (ok > 1 ? "s ajoutées" : " ajoutée") : "",
+                     vids ? vids + " vidéo" + (vids > 1 ? "s reçues, en préparation" : " reçue, en préparation") : ""].filter(x => x).join(", ");
+  if (vids) toastApres(vids > 1 ? "Les vidéos sont en préparation : elles arriveront sur le cadre dans quelques minutes." : "La vidéo est en préparation : elle arrivera sur le cadre dans quelques minutes.");
   if (errs.length) { err.hidden = false; err.textContent = "Non ajoutées : " + errs.join(" ; "); }
   else setTimeout(() => location.reload(), 800);
 }

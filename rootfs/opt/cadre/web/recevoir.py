@@ -39,6 +39,9 @@ MAX_HELD = 6                      # photos gardées en attente par expéditeur i
 HOLD_DIR = os.path.join(cc.DATA_DIR, ".attente")
 CHANNELS = ("telegram", "mail")
 IMAGE_EXT = (".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif")
+VIDEO_EXT = cc.VIDEO_IN_EXT
+MAX_VIDEO_MAIL = MAX_MAIL         # une vidéo jointe à un e-mail
+TG_MAX_FILE = 20 * 1024 * 1024    # limite de Telegram pour les fichiers lus par un bot
 
 _lock = threading.RLock()
 _wake = {c: threading.Event() for c in CHANNELS}
@@ -123,7 +126,7 @@ def add_pending(channel, key, name, detail="", subject="", images=()):
             n = p.get("seq", 0) + 1
             p["seq"] = n
             ext = os.path.splitext(fn)[1].lower()
-            f_name = "%d%s" % (n, ext if ext in IMAGE_EXT else ".jpg")
+            f_name = "%d%s" % (n, ext if ext in IMAGE_EXT + VIDEO_EXT else ".jpg")
             cc.atomic_write(os.path.join(hd, f_name), data)
             files.append({"f": f_name, "fn": fn[:80], "cap": subject})
         for old in files[:-MAX_HELD]:  # on ne garde que les plus récentes
@@ -221,15 +224,19 @@ def tg_call(token, method, params=None, timeout=20):
     return j.get("result")
 
 
+class TooBig(ValueError):
+    pass
+
+
 def tg_download(token, file_id):
     f = tg_call(token, "getFile", {"file_id": file_id})
     if (f.get("file_size") or 0) > MAX_PHOTO or not f.get("file_path"):
-        raise ValueError("photo trop grosse")
+        raise TooBig("fichier trop gros")
     url = "%s/file/bot%s/%s" % (TG_API, token, f["file_path"])
     with urllib.request.urlopen(url, timeout=120) as r:
         data = r.read(MAX_PHOTO + 1)
     if len(data) > MAX_PHOTO:
-        raise ValueError("photo trop grosse")
+        raise TooBig("fichier trop gros")
     return data, os.path.basename(f["file_path"])
 
 
@@ -251,22 +258,34 @@ def tg_check_token(token):
 
 
 def _photo_of(m):
-    """(file_id, nom) de la photo du message, en meilleure qualité, ou (None, None)."""
+    """(file_id, nom, taille) de la photo ou de la vidéo du message (en meilleure
+    qualité), ou (None, None, 0)."""
     if m.get("photo"):
         best = max(m["photo"], key=lambda p: (p.get("width", 0) * p.get("height", 0), p.get("file_size", 0)))
-        return best["file_id"], "telegram.jpg"
+        return best["file_id"], "telegram.jpg", best.get("file_size") or 0
+    for k in ("video", "video_note"):  # vidéo, ou vidéo ronde enregistrée dans Telegram
+        v = m.get(k) or {}
+        if v.get("file_id"):
+            return v["file_id"], v.get("file_name") or "telegram.mp4", v.get("file_size") or 0
     doc = m.get("document") or {}
     fn = doc.get("file_name") or "photo"
-    if doc.get("file_id") and ((doc.get("mime_type") or "").startswith("image/") or fn.lower().endswith(IMAGE_EXT)):
-        return doc["file_id"], fn
-    return None, None
+    mime = doc.get("mime_type") or ""
+    if doc.get("file_id") and (mime.startswith(("image/", "video/")) or fn.lower().endswith(IMAGE_EXT + VIDEO_EXT)):
+        return doc["file_id"], fn, doc.get("file_size") or 0
+    return None, None, 0
+
+
+def _is_video_name(fn):
+    return (fn or "").lower().endswith(VIDEO_EXT)
 
 
 WELCOME_PENDING = ("Bonjour ! Je suis un cadre photo. J'ai transmis votre demande : dès que le "
                    "propriétaire du cadre l'aura acceptée, les photos que vous m'enverrez "
                    "s'afficheront sur le cadre.")
-HELP = ("Envoyez-moi des photos : elles s'afficheront sur le cadre. Le texte que vous ajoutez "
-        "à une photo devient sa légende.")
+HELP = ("Envoyez-moi des photos ou des vidéos : elles s'afficheront sur le cadre. Le texte que "
+        "vous ajoutez à une photo devient sa légende.")
+TOO_BIG_VIDEO = ("Cette vidéo est trop lourde pour passer par Telegram (20 Mo au plus pour un bot). "
+                 "Envoyez-la depuis la page web du cadre, ou raccourcissez-la.")
 
 
 def tg_handle(token, u, last_group):
@@ -280,7 +299,7 @@ def tg_handle(token, u, last_group):
         return last_group
     cfg = load()
     entry = cfg["telegram"]["allowed"].get(uid)
-    file_id, fname = _photo_of(m)
+    file_id, fname, fsize = _photo_of(m)
     if entry is None:
         if private and uid not in cfg["telegram"]["blocked"]:
             name = " ".join(x for x in (frm.get("first_name"), frm.get("last_name")) if x) or uid
@@ -289,21 +308,31 @@ def tg_handle(token, u, last_group):
         return last_group
     group = m.get("media_group_id")
     if not file_id:
-        if private and (m.get("text") or m.get("video") or m.get("animation") or m.get("sticker")):
+        if private and (m.get("text") or m.get("animation") or m.get("sticker")):
             tg_send(token, m["chat"]["id"], HELP if m.get("text") else
-                    "Seules les photos s'affichent sur le cadre.")
+                    "Seules les photos et les vidéos s'affichent sur le cadre.")
+        return group
+    is_vid = _is_video_name(fname) or bool(m.get("video") or m.get("video_note"))
+    if is_vid and fsize > TG_MAX_FILE:
+        if private:
+            tg_send(token, m["chat"]["id"], TOO_BIG_VIDEO)
         return group
     try:
         data, path_name = tg_download(token, file_id)
-        if fname == "telegram.jpg":
+        if fname in ("telegram.jpg", "telegram.mp4"):
             fname = path_name
         name = _importer(data, fname, cfg["album"], entry, m.get("caption") or "")
         _received("telegram", cfg["album"], [name], entry)
         if private and (not group or group != last_group):
-            tg_send(token, m["chat"]["id"], "📷 Merci, c'est sur le cadre !")
+            tg_send(token, m["chat"]["id"], "🎬 Merci ! La vidéo sera sur le cadre dans quelques minutes."
+                    if is_vid else "📷 Merci, c'est sur le cadre !")
+    except TooBig:
+        if private:
+            tg_send(token, m["chat"]["id"], TOO_BIG_VIDEO if is_vid else "Cette photo est trop lourde.")
     except Exception as e:
         if private:
-            tg_send(token, m["chat"]["id"], "Je n'ai pas pu lire cette photo (%s)." % _hide(e, token)[:100])
+            tg_send(token, m["chat"]["id"], "Je n'ai pas pu lire %s (%s)." % (
+                "cette vidéo" if is_vid else "cette photo", _hide(e, token)[:100]))
     return group
 
 
@@ -400,7 +429,7 @@ def is_allowed_address(addr):
 
 
 def mail_images(msg):
-    """Photos d'un e-mail (pièces jointes et images dans le texte) : [(données, nom)].
+    """Photos et vidéos d'un e-mail (pièces jointes et images dans le texte) : [(données, nom)].
     Les petites images (logos, signatures) et les formats animés sont ignorés."""
     out = []
     for part in msg.walk():
@@ -408,6 +437,11 @@ def mail_images(msg):
             continue
         ctype = part.get_content_type()
         fn = part.get_filename() or ""
+        if ctype.startswith("video/") or _is_video_name(fn):
+            data = part.get_payload(decode=True)
+            if data and len(data) <= MAX_VIDEO_MAIL:
+                out.append((data, fn or "mail" + mimetype_ext(ctype)))
+            continue
         if not (ctype.startswith("image/") or fn.lower().endswith(IMAGE_EXT)):
             continue
         if ctype in ("image/gif", "image/svg+xml", "image/x-icon", "image/bmp"):
@@ -450,7 +484,9 @@ def mail_handle(raw):
 
 def mimetype_ext(ctype):
     return {"image/png": ".png", "image/webp": ".webp", "image/heic": ".heic",
-            "image/heif": ".heif"}.get(ctype, ".jpg")
+            "image/heif": ".heif", "video/mp4": ".mp4", "video/quicktime": ".mov",
+            "video/3gpp": ".3gp", "video/webm": ".webm", "video/x-matroska": ".mkv"}.get(
+        ctype, ".mp4" if ctype.startswith("video/") else ".jpg")
 
 
 def mail_check_once():
