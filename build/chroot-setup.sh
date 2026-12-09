@@ -10,7 +10,7 @@ chmod +x /usr/sbin/policy-rc.d
 apt-get update
 apt-get install -y --no-install-recommends \
   python3 python3-flask python3-waitress python3-pil python3-numpy python3-qrcode \
-  python3-pygame fonts-dejavu-core \
+  libsdl2-2.0-0 libgles2 libegl1 libgl1-mesa-dri libgbm1 fonts-dejavu-core \
   libheif-examples libheif1 \
   ffmpeg mpv \
   avahi-daemon libnss-mdns network-manager dnsmasq-base iw rfkill wireless-regdb \

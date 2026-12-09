@@ -40,7 +40,11 @@
       <div class="lab">Ordre</div>
       <div style="margin-bottom:16px">{{ seg('order', s.order, [('random', 'Au hasard'), ('date', 'Par date de prise de vue'), ('name', 'Par nom')]) }}</div>
       <div class="lab">Passage d'une photo à l'autre</div>
-      <div style="margin-bottom:20px">{{ seg('transition', s.transition, [('fade', 'Fondu'), ('none', 'Direct')]) }}</div>
+      <div style="margin-bottom:6px">{{ seg('transition', s.transition, [('fade', 'Fondu'), ('slide', 'Glissement'), ('black', 'Fondu au noir'), ('random', 'Au hasard'), ('none', 'Direct')]) }}</div>
+      <p class="aide" style="margin-bottom:16px">« Au hasard » alterne fondu, glissement et fondu au noir.</p>
+      <div class="lab">Vitesse du passage</div>
+      <div style="margin-bottom:16px">{{ seg('transition_speed', s.transition_speed, [('fast', 'Rapide'), ('normal', 'Normale'), ('slow', 'Lente')]) }}</div>
+      {{ switch('motion', s.motion, "Zoom lent", "La photo avance ou recule doucement pendant qu'elle est affichée (effet « Ken Burns »). L'heure, la date et le QR code restent fixes." ~ (" Indisponible sur cet écran : le cadre n'a pas pu utiliser le GPU (voir Système)." if screen.backend == 'fb' else "")) }}
       {{ switch('event_mode', s.event_mode, "Mode événement", "Les photos qui viennent d'arriver passent en priorité, pratique pendant une fête.") }}
     </div>
   </section>

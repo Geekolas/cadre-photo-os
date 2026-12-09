@@ -165,7 +165,8 @@ L'onglet **Affichage** permet de choisir, avec un effet immédiat :
 
 - la **durée** de chaque photo (de 5 secondes à 24 heures) ;
 - l'**ordre** : aléatoire (sans répétition avant d'avoir tout montré), chronologique ou par nom ;
-- le **fondu** entre les photos ;
+- le **passage d'une photo à l'autre** : fondu, glissement, fondu au noir, au hasard ou direct, en rapide, normal ou lent ;
+- le **zoom lent** (effet Ken Burns) : la photo avance ou recule doucement pendant qu'elle est affichée ;
 - le **cadrage** : photo entière avec un fond flou, ou plein écran rogné ;
 - la **rotation** de l'écran, si le cadre est accroché en portrait ;
 - **deux photos à la fois** (option) : sur un écran en largeur (0° ou 180°), deux photos portrait côte à côte ; sur un écran en hauteur (90° ou 270°), deux photos paysage l'une au-dessus de l'autre. Les autres photos restent seules ;
