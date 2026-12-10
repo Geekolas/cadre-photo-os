@@ -729,6 +729,20 @@ def test_wifi_multi():
     assert len(adds) == 2, adds
     assert "ssid Box WPA3" in adds[0] and "key-mgmt sae wifi-sec.psk mot de passe" in adds[0], adds[0]
     assert "ssid Box mixte" in adds[1] and "key-mgmt wpa-psk" in adds[1], adds[1]
+    # puce Wi-Fi des Pi : PMF coupé en WPA2 (box en mode mixte), jamais en WPA3 seul
+    assert "pmf disable" in adds[1] and "pmf" not in adds[0], adds
+    for a in adds:  # économie d'énergie coupée, IPv4 obligatoire
+        assert "802-11-wireless.powersave 2" in a and "ipv4.may-fail no" in a, a
+    # profils d'une version précédente : réglages appliqués au démarrage
+    with open(fake, "w") as f:
+        f.write('#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s"\n'
+                'case "$*" in *"NAME con show"*) echo cadre-wifi; echo cadre-setup;; '
+                '*key-mgmt*) echo wpa-psk;; esac\n' % log)
+    open(log, "w").close()
+    subprocess.run(["bash", "-c", 'source <(sed "/^case /,\\$d" %s); tune_profiles' % script],
+                   env=env, check=True)
+    mods = [line for line in open(log, encoding="utf-8").read().splitlines() if line.startswith("con modify")]
+    assert len(mods) == 1 and mods[0].startswith("con modify cadre-wifi ") and "pmf disable" in mods[0], mods
     print("ok plusieurs wifi")
 
 
