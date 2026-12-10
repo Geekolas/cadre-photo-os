@@ -109,13 +109,14 @@
     </div>
   </section>
 
-  {% if journal %}
   <section class="sect">
     <div class="sect-head"><h2>Journal</h2><p>Les derniers messages de l'affichage et du Wi-Fi, utiles en cas de panne.</p></div>
-    <div class="sect-body"><details><summary>Afficher le journal</summary>
-      <pre style="white-space:pre-wrap;font-size:12px;max-height:420px;overflow:auto">{{ journal }}</pre></details></div>
+    <div class="sect-body">
+      {% if journal %}<details><summary>Afficher le journal</summary>
+      <pre style="white-space:pre-wrap;font-size:12px;max-height:420px;overflow:auto">{{ journal }}</pre></details>{% endif %}
+      <p><a href="/systeme/journal-reseau">Télécharger le journal réseau</a> : les messages du Wi-Fi gardés sur la carte, même après avoir débranché le cadre.</p>
+    </div>
   </section>
-  {% endif %}
 </div>
 {% endblock %}
 {% block scripts %}

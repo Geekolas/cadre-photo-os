@@ -254,6 +254,14 @@ def test_web():
     s = cc.load_settings()
     assert s["interval"] == 120 and s["rotation"] == 90 and s["albums"] == ["Vacances 2026"]
     assert c.get("/systeme").status_code == 200
+    # journal réseau gardé sur la carte : l'ancien fichier puis le courant
+    assert "Aucun message" in c.get("/systeme/journal-reseau").get_data(as_text=True)
+    os.makedirs(os.path.dirname(webapp.NETLOG), exist_ok=True)
+    open(webapp.NETLOG + ".1", "w").write("ancien\n")
+    open(webapp.NETLOG, "w").write("wlan0: associé\n")
+    r = c.get("/systeme/journal-reseau")
+    assert r.status_code == 200 and r.get_data(as_text=True) == "ancien\nwlan0: associé\n"
+    assert "attachment" in r.headers["Content-Disposition"]
     assert c.post("/api/control", json={"cmd": "next"}, headers=H).status_code == 200
     # sur le cadre : afficheur arrêté (pas de signe de vie) ou sans écran → l'accueil le dit
     webapp.ON_DEVICE = True
@@ -329,7 +337,7 @@ def test_users():
     m.get("/")
     with m.session_transaction() as sess:
         HM = {"X-Csrf": sess["csrf"]}
-    for page in ("/reglages", "/systeme"):
+    for page in ("/reglages", "/systeme", "/systeme/journal-reseau"):
         assert m.get(page).status_code == 302
     assert m.get("/comptes").status_code == 200
     assert m.post("/api/system", json={"action": "reboot"}, headers=HM).status_code == 403
@@ -743,6 +751,20 @@ def test_wifi_multi():
                    env=env, check=True)
     mods = [line for line in open(log, encoding="utf-8").read().splitlines() if line.startswith("con modify")]
     assert len(mods) == 1 and mods[0].startswith("con modify cadre-wifi ") and "pmf disable" in mods[0], mods
+    # journal réseau : messages recopiés sur la carte, fichier tourné au-delà de la taille max
+    with open(os.path.join(bindir, "journalctl"), "w") as f:
+        f.write('#!/bin/sh\necho "$*" > "%s"\nfor i in $(seq 120); do echo "NetworkManager: ligne $i"; done\n'
+                % os.path.join(d, "journalctl.args"))
+    os.chmod(os.path.join(bindir, "journalctl"), 0o755)
+    netlog = os.path.join(d, "data", "journaux", "reseau.log")
+    sh = 'source <(sed "/^case /,\\$d" %s); NETLOG_MAX=100; netlog_start; wait' % script
+    subprocess.run(["bash", "-c", sh], env=env, check=True)
+    args = open(os.path.join(d, "journalctl.args")).read()
+    assert "-f" in args and "-b" in args and "-u NetworkManager" in args, args
+    assert os.path.exists(netlog + ".1") and "ligne 120" in open(netlog).read()
+    assert "ligne 100" in open(netlog + ".1").read()  # 2e rotation : lignes 51 à 100
+    subprocess.run(["bash", "-c", sh], env=env, check=True)  # relance du service : sans -b
+    assert "-n 0" in open(os.path.join(d, "journalctl.args")).read()
     print("ok plusieurs wifi")
 
 

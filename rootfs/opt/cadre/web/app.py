@@ -558,6 +558,26 @@ def _journal(n=150):
         return ""
 
 
+NETLOG = os.path.join(cc.DATA_DIR, "journaux", "reseau.log")
+
+
+@app.route("/systeme/journal-reseau")
+@admin_required
+def journal_reseau():
+    """Messages réseau gardés sur la carte (cadre-wifi), y compris ceux d'avant la
+    dernière extinction : pour comprendre une panne de Wi-Fi survenue ailleurs."""
+    parts = []
+    for path in (NETLOG + ".1", NETLOG):
+        try:
+            with open(path, "rb") as f:
+                parts.append(f.read())
+        except OSError:
+            pass
+    body = b"".join(parts) or "Aucun message réseau gardé pour l'instant.\n".encode()
+    return Response(body, mimetype="text/plain; charset=utf-8",
+                    headers={"Content-Disposition": "attachment; filename=journal-reseau.txt"})
+
+
 @app.route("/systeme")
 @admin_required
 def systeme():
