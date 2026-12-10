@@ -546,13 +546,13 @@ def _current_wifi():
     return None
 
 
-def _journal(n=80):
+def _journal(n=150):
     """Derniers messages de l'afficheur, du Wi-Fi et du démarrage (dépannage)."""
     if not ON_DEVICE:
         return ""
     try:
         return subprocess.run(["journalctl", "-u", "cadre-slideshow", "-u", "cadre-network",
-                               "-u", "cadre-boot", "-n", str(n), "--no-pager", "-o", "short"],
+                               "-u", "cadre-boot", "-u", "NetworkManager", "-n", str(n), "--no-pager", "-o", "short"],
                               capture_output=True, text=True, timeout=10).stdout
     except Exception:
         return ""
